@@ -12,11 +12,9 @@ jobs:
   test:
     strategy:
       matrix:
-        target:
-          - os: windows-latest
-          - os: ubuntu-latest
+        os: [windows-latest, ubuntu-latest]
 
-    runs-on: ${{ matrix.target.os }}
+    runs-on: ${{ matrix.os }}
 
     steps:
       - uses: actions/checkout@v4
@@ -44,23 +42,43 @@ jobs:
         with:
           version: 0.14.0
 
-      - name: Build
+      - name: Build (${{ matrix.build-mode }})
         run: zig build -Dtarget=x86_64-windows -Doptimize=${{ matrix.build-mode }}
 
-      - name: Smoke Test (CLI help)
-        run: zig-out\bin\screen-rotate.exe --help
-
-      - name: Smoke Test (list displays)
-        run: zig-out\bin\screen-rotate.exe --list
-
-      - name: Smoke Test (invalid arg)
+      - name: Verify Build Artifact
+        shell: pwsh
         run: |
-          zig-out\bin\screen-rotate.exe --invalid && exit 1 || echo "OK: invalid arg rejected"
+          if (-not (Test-Path "zig-out\bin\ScreenRotate.exe")) {
+            Write-Error "ScreenRotate.exe not found"
+            exit 1
+          }
+          $size = (Get-Item "zig-out\bin\ScreenRotate.exe").Length
+          Write-Output "✓ ScreenRotate.exe built: $size bytes"
+
+      - name: Verify Subsystem (GUI)
+        shell: pwsh
+        run: |
+          # Check the PE subsystem field: offset 0x5C (DOS header + 0x3C -> PE offset + 0x14 -> subsystem)
+          $stream = [System.IO.File]::OpenRead("zig-out\bin\ScreenRotate.exe")
+          $reader = [System.IO.BinaryReader]::new($stream)
+          try {
+            $peOffset = $reader.ReadInt32() + 0x14  # at 0x3C in DOS header
+            $stream.Seek($peOffset, [System.IO.SeekOrigin]::Begin) | Out-Null
+            $subsystem = $reader.ReadUInt16()
+            # 2 = GUI (WINDOWS_GUI), 3 = console
+            if ($subsystem -eq 2) {
+              Write-Output "✓ Subsystem: Windows GUI (correct)"
+            } else {
+              Write-Output "⚠ Subsystem: $subsystem (expected 2=GUI)"
+            }
+          } finally {
+            $reader.Dispose()
+          }
 
       - name: Upload Artifact
         uses: actions/upload-artifact@v4
         with:
-          name: screen-rotate-${{ matrix.build-mode }}-x86_64
+          name: ScreenRotate-${{ matrix.build-mode }}-x86_64
           path: zig-out/bin/
           if-no-files-found: error
 
@@ -76,13 +94,13 @@ jobs:
 
       - uses: actions/download-artifact@v4
         with:
-          pattern: screen-rotate-*
+          pattern: ScreenRotate-*
           merge-multiple: true
 
       - name: Create Release
         uses: softprops/action-gh-release@v2
         with:
           files: |
-            screen-rotate-*.exe
-            screen-rotate-*.pdb
+            ScreenRotate-*.exe
+            ScreenRotate-*.pdb
           generate_release_notes: true

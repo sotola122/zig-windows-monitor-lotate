@@ -5,19 +5,23 @@ pub fn build(b: *std.Build) void {
     const optimize = b.standardOptimizeOption(.{});
 
     const exe = b.addExecutable(.{
-        .name = "screen-rotate",
+        .name = "ScreenRotate",
         .root_source_file = b.path("src/main.zig"),
         .target = target,
         .optimize = optimize,
     });
 
-    // Link user32 for Win32 display APIs
+    // Link Win32 libraries
     exe.linkSystemLibrary("user32");
     exe.linkSystemLibrary("gdi32");
+    exe.linkSystemLibrary("shell32");
+
+    // Set subsystem to Windows (no console window for GUI app)
+    exe.subsystem = .Windows;
 
     b.installArtifact(exe);
 
-    // Run step
+    // Run step (for testing on Windows)
     const run_cmd = b.addRunArtifact(exe);
     run_cmd.step.dependOn(b.getInstallStep());
     if (b.args) |args| run_cmd.addArgs(args);
