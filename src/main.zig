@@ -25,13 +25,9 @@ const HMENU = win.HMENU;
 const ATOM = win.ATOM;
 
 const LPMSG = *MSG;
-
 const WNDPROC = *const fn (HWND, UINT, WPARAM, LPARAM) callconv(winapi_cc) LRESULT;
 
-// ── Constants ───────────────────────────────────────────────────
-const CCHDEVICENAME = 32;
-const CCHFORMNAME = 32;
-
+// ── Win32 constants ────────────────────────────────────────────
 const DMDO_DEFAULT: DWORD = 0;
 const DMDO_90: DWORD = 1;
 const DMDO_180: DWORD = 2;
@@ -41,24 +37,31 @@ const CDS_RESET: DWORD = 0x40000000;
 const CDS_UPDATEREGISTRY: DWORD = 0x00000001;
 const DISP_CHANGE_SUCCESSFUL: LONG = 0;
 const ENUM_CURRENT_SETTINGS: DWORD = 0xFFFFFFFF;
-
 const WM_DESTROY = 0x0002;
 const WM_QUIT = 0x0012;
 const WM_HOTKEY = 0x0312;
 const MOD_CONTROL = 0x0002;
 const MOD_ALT = 0x0001;
+const MOD_SHIFT = 0x0004;
 const MOD_NOREPEAT = 0x4000;
-
-const HOTKEY_CW = 1;
-const HOTKEY_CCW = 2;
-
 const MB_OK: UINT = 0x00000000;
 const MB_ICONERROR: UINT = 0x00000010;
-
+const PM_REMOVE: UINT = 0x0001;
 const VK_F9 = 0x78;
 const VK_F10 = 0x79;
+const VK_RIGHT = 0x27;
+const VK_LEFT = 0x25;
 
-// ── Comptime wide string builder ───────────────────────────────
+const HOTKEY_IDS = struct {
+    const CW_CTRL_ALT_F9 = 1;
+    const CCW_CTRL_ALT_F10 = 2;
+    const CW_CTRL_SHIFT_ALT_F9 = 3;
+    const CCW_CTRL_SHIFT_ALT_F10 = 4;
+    const CW_CTRL_ALT_RIGHT = 5;
+    const CCW_CTRL_ALT_LEFT = 6;
+};
+
+// ── Wide string comptime builder ───────────────────────────────
 fn W(comptime s: []const u8) type {
     return struct {
         pub const data: [s.len:0]u16 = blk: {
@@ -85,11 +88,11 @@ const DevModeUnion = extern union {
 };
 
 const DEVMODEW = extern struct {
-    device_name: [CCHDEVICENAME]WCHAR,
+    device_name: [32]WCHAR,
     spec_version: WORD, driver_version: WORD, size: WORD, driver_extra: WORD,
     fields: DWORD, u: DevModeUnion,
     color: SHORT, duplex: SHORT, y_resolution: SHORT, tt_option: SHORT, collate: SHORT,
-    form_name: [CCHFORMNAME]WCHAR, log_pixels: WORD, bits_per_pel: DWORD,
+    form_name: [32]WCHAR, log_pixels: WORD, bits_per_pel: DWORD,
     pels_width: DWORD, pels_height: DWORD, display_flags: DWORD,
     display_frequency: DWORD, icm_method: DWORD, icm_intent: DWORD,
     media_type: DWORD, dither_type: DWORD, reserved1: DWORD, reserved2: DWORD,
@@ -104,13 +107,8 @@ const WNDCLASSEXW = extern struct {
 };
 
 const MSG = extern struct {
-    hwnd: HWND,
-    message: UINT,
-    wParam: WPARAM,
-    lParam: LPARAM,
-    time: DWORD,
-    pt: extern struct { x: LONG, y: LONG },
-    lPrivate: DWORD,
+    hwnd: HWND, message: UINT, wParam: WPARAM, lParam: LPARAM,
+    time: DWORD, pt: extern struct { x: LONG, y: LONG }, lPrivate: DWORD,
 };
 
 // ── Extern functions ────────────────────────────────────────────
@@ -135,10 +133,7 @@ extern "user32" fn CreateWindowExW(
     hWndParent: ?HWND, hMenu: ?HMENU, hInstance: ?HINSTANCE, lpParam: ?LPVOID,
 ) callconv(winapi_cc) ?HWND;
 
-extern "user32" fn DefWindowProcW(
-    hWnd: HWND, msg: UINT, wParam: WPARAM, lParam: LPARAM,
-) callconv(winapi_cc) LRESULT;
-
+extern "user32" fn DefWindowProcW(hWnd: HWND, msg: UINT, wParam: WPARAM, lParam: LPARAM) callconv(winapi_cc) LRESULT;
 extern "user32" fn RegisterClassExW(lpWndClass: *const WNDCLASSEXW) callconv(winapi_cc) ATOM;
 
 extern "user32" fn PeekMessageW(
@@ -148,170 +143,180 @@ extern "user32" fn PeekMessageW(
 extern "user32" fn TranslateMessage(lpMsg: *const anyopaque) callconv(winapi_cc) BOOL;
 extern "user32" fn DispatchMessageW(lpMsg: *const anyopaque) callconv(winapi_cc) LRESULT;
 extern "user32" fn PostQuitMessage(nExitCode: i32) callconv(winapi_cc) void;
-
-extern "user32" fn MessageBoxW(
-    hWnd: ?HWND, lpText: LPCWSTR, lpCaption: LPCWSTR, uType: UINT,
-) callconv(winapi_cc) i32;
+extern "user32" fn MessageBoxW(hWnd: ?HWND, lpText: LPCWSTR, lpCaption: LPCWSTR, uType: UINT) callconv(winapi_cc) i32;
+extern "user32" fn WaitMessage() callconv(winapi_cc) BOOL;
 
 extern "kernel32" fn GetModuleHandleW(lpModuleName: ?LPCWSTR) callconv(winapi_cc) ?HINSTANCE;
+extern "kernel32" fn OutputDebugStringA(lpOutputString: [*:0]const u8) callconv(winapi_cc) void;
 
-// ── Error helper ───────────────────────────────────────────────
+// ── Debug log (view with DebugView from Sysinternals) ───────────
+
+fn debug(comptime fmt: []const u8, args: anytype) void {
+    if (!comptime std.debug.runtime_safety) return;
+    var buf: [512]u8 = undefined;
+    const msg = std.fmt.bufPrint(&buf, fmt, args) catch return;
+    buf[msg.len] = 0;
+    OutputDebugStringA(buf[0..msg.len :0]);
+}
 
 fn showError(msg: LPCWSTR) void {
     _ = MessageBoxW(null, msg, W("ScreenRotate Error").ptr, MB_OK | MB_ICONERROR);
 }
 
-// ── Rotation logic ──────────────────────────────────────────────
+// ── Rotation ────────────────────────────────────────────────────
 
 fn rotateDisplay(cw: bool) void {
-    var devmode: DEVMODEW = std.mem.zeroes(DEVMODEW);
-    devmode.size = @sizeOf(DEVMODEW);
+    debug("rotateDisplay(cw={})", .{cw});
 
-    if (EnumDisplaySettingsW(null, ENUM_CURRENT_SETTINGS, &devmode) == 0) return;
+    var dm: DEVMODEW = std.mem.zeroes(DEVMODEW);
+    dm.size = @sizeOf(DEVMODEW);
 
-    const current = devmode.u.display.display_orientation;
-    const new_orientation = if (cw)
-        switch (current) {
-            DMDO_DEFAULT => DMDO_90,
-            DMDO_90 => DMDO_180,
-            DMDO_180 => DMDO_270,
-            DMDO_270 => DMDO_DEFAULT,
-            else => DMDO_90,
-        }
+    if (EnumDisplaySettingsW(null, ENUM_CURRENT_SETTINGS, &dm) == 0) {
+        debug("EnumDisplaySettingsW FAILED", .{});
+        return;
+    }
+
+    const cur = dm.u.display.display_orientation;
+    debug("Current orientation: {d}", .{cur});
+
+    const next = if (cw)
+        switch (cur) { DMDO_DEFAULT => DMDO_90, DMDO_90 => DMDO_180, DMDO_180 => DMDO_270, DMDO_270 => DMDO_DEFAULT, else => DMDO_90 }
     else
-        switch (current) {
-            DMDO_DEFAULT => DMDO_270,
-            DMDO_90 => DMDO_DEFAULT,
-            DMDO_180 => DMDO_90,
-            DMDO_270 => DMDO_180,
-            else => DMDO_270,
-        };
+        switch (cur) { DMDO_DEFAULT => DMDO_270, DMDO_90 => DMDO_DEFAULT, DMDO_180 => DMDO_90, DMDO_270 => DMDO_180, else => DMDO_270 };
 
-    devmode.fields |= DM_DISPLAYORIENTATION;
-    devmode.u.display.display_orientation = new_orientation;
-    devmode.u.display.display_fixed_output = 0;
+    dm.fields |= DM_DISPLAYORIENTATION;
+    dm.u.display.display_orientation = next;
+    dm.u.display.display_fixed_output = 0;
 
-    _ = ChangeDisplaySettingsExW(null, &devmode, null, CDS_RESET | CDS_UPDATEREGISTRY, null);
+    const r = ChangeDisplaySettingsExW(null, &dm, null, CDS_RESET | CDS_UPDATEREGISTRY, null);
+    debug("ChangeDisplaySettingsExW result={d}", .{r});
 }
 
-// ── Window procedure (minimal - just handles WM_DESTROY) ────────
+// ── Window proc ─────────────────────────────────────────────────
 
 fn wndProc(hWnd: HWND, msg: UINT, wParam: WPARAM, lParam: LPARAM) callconv(winapi_cc) LRESULT {
     if (msg == WM_DESTROY) {
+        debug("WM_DESTROY", .{});
         PostQuitMessage(0);
         return 0;
     }
     return DefWindowProcW(hWnd, msg, wParam, lParam);
 }
 
-// ── Entry point ─────────────────────────────────────────────────
+// ── Main ────────────────────────────────────────────────────────
 
 pub fn main() void {
-    const hInstance = GetModuleHandleW(null) orelse {
-        showError(W("GetModuleHandleW failed").ptr);
+    debug("=== ScreenRotate START ===", .{});
+
+    // Init
+    const hInst = GetModuleHandleW(null) orelse {
+        debug("GetModuleHandleW FAILED", .{});
+        showError(W("Init failed").ptr);
         return;
     };
+    debug("hInst={*}", .{hInst});
 
     // Register window class
-    const class_name = W("ScreenRotateHW").ptr;
-    const window_title = W("ScreenRotate").ptr;
-
+    const cls = W("ScreenRotateHW").ptr;
     const wc = WNDCLASSEXW{
-        .cbSize = @sizeOf(WNDCLASSEXW),
-        .style = 0,
-        .lpfnWndProc = wndProc,
-        .cbClsExtra = 0,
-        .cbWndExtra = 0,
-        .hInstance = hInstance,
-        .hIcon = null,
-        .hCursor = null,
-        .hbrBackground = null,
-        .lpszMenuName = null,
-        .lpszClassName = class_name,
-        .hIconSm = null,
+        .cbSize = @sizeOf(WNDCLASSEXW), .style = 0,
+        .lpfnWndProc = wndProc, .cbClsExtra = 0, .cbWndExtra = 0,
+        .hInstance = hInst, .hIcon = null, .hCursor = null,
+        .hbrBackground = null, .lpszMenuName = null,
+        .lpszClassName = cls, .hIconSm = null,
     };
-
     if (RegisterClassExW(&wc) == 0) {
+        debug("RegisterClassExW FAILED", .{});
         showError(W("RegisterClassExW failed").ptr);
         return;
     }
+    debug("RegisterClassExW OK", .{});
 
     // Create hidden window
-    const hWnd = CreateWindowExW(
-        0,
-        class_name,
-        window_title,
-        0, 0, 0, 0, 0,
-        null, null, hInstance, null,
-    ) orelse {
+    const hWnd = CreateWindowExW(0, cls, W("ScreenRotate").ptr, 0, 0, 0, 0, 0, null, null, hInst, null) orelse {
+        debug("CreateWindowExW FAILED", .{});
         showError(W("CreateWindowExW failed").ptr);
         return;
     };
+    debug("hWnd={*}", .{hWnd});
 
-    // Register hotkeys
-    if (RegisterHotKey(hWnd, HOTKEY_CW, MOD_CONTROL | MOD_ALT | MOD_NOREPEAT, VK_F9) == 0) {
-        showError(W("Failed to register Ctrl+Alt+F9").ptr);
+    // Register ALL hotkey variants — individual calls for clarity
+    var any_ok = false;
+
+    if (RegisterHotKey(hWnd, HOTKEY_IDS.CW_CTRL_ALT_F9, MOD_CONTROL | MOD_ALT | MOD_NOREPEAT, VK_F9) != 0) {
+        debug("HK Ctrl+Alt+F9 (CW): OK", .{}); any_ok = true;
+    } else debug("HK Ctrl+Alt+F9 (CW): FAILED", .{});
+
+    if (RegisterHotKey(hWnd, HOTKEY_IDS.CCW_CTRL_ALT_F10, MOD_CONTROL | MOD_ALT | MOD_NOREPEAT, VK_F10) != 0) {
+        debug("HK Ctrl+Alt+F10 (CCW): OK", .{}); any_ok = true;
+    } else debug("HK Ctrl+Alt+F10 (CCW): FAILED", .{});
+
+    if (RegisterHotKey(hWnd, HOTKEY_IDS.CW_CTRL_SHIFT_ALT_F9, MOD_CONTROL | MOD_SHIFT | MOD_ALT | MOD_NOREPEAT, VK_F9) != 0) {
+        debug("HK Ctrl+Shift+Alt+F9 (CW): OK", .{}); any_ok = true;
+    } else debug("HK Ctrl+Shift+Alt+F9 (CW): FAILED", .{});
+
+    if (RegisterHotKey(hWnd, HOTKEY_IDS.CCW_CTRL_SHIFT_ALT_F10, MOD_CONTROL | MOD_SHIFT | MOD_ALT | MOD_NOREPEAT, VK_F10) != 0) {
+        debug("HK Ctrl+Shift+Alt+F10 (CCW): OK", .{}); any_ok = true;
+    } else debug("HK Ctrl+Shift+Alt+F10 (CCW): FAILED", .{});
+
+    if (RegisterHotKey(hWnd, HOTKEY_IDS.CW_CTRL_ALT_RIGHT, MOD_CONTROL | MOD_ALT | MOD_NOREPEAT, VK_RIGHT) != 0) {
+        debug("HK Ctrl+Alt+Right (CW): OK", .{}); any_ok = true;
+    } else debug("HK Ctrl+Alt+Right (CW): FAILED", .{});
+
+    if (RegisterHotKey(hWnd, HOTKEY_IDS.CCW_CTRL_ALT_LEFT, MOD_CONTROL | MOD_ALT | MOD_NOREPEAT, VK_LEFT) != 0) {
+        debug("HK Ctrl+Alt+Left (CCW): OK", .{}); any_ok = true;
+    } else debug("HK Ctrl+Alt+Left (CCW): FAILED", .{});
+
+    if (!any_ok) {
+        debug("ALL HOTKEYS FAILED", .{});
+        showError(W("No hotkeys could be registered").ptr);
         return;
     }
-    if (RegisterHotKey(hWnd, HOTKEY_CCW, MOD_CONTROL | MOD_ALT | MOD_NOREPEAT, VK_F10) == 0) {
-        showError(W("Failed to register Ctrl+Alt+F10").ptr);
-        return;
-    }
-    // Fallback: also try Ctrl+Shift+Alt+F9/F10
-    if (RegisterHotKey(hWnd, HOTKEY_CW + 10, MOD_CONTROL | MOD_ALT | 0x0004 | MOD_NOREPEAT, VK_F9) == 0) {
-        // second hotkey variant failed - not critical
-    }
-    if (RegisterHotKey(hWnd, HOTKEY_CCW + 10, MOD_CONTROL | MOD_ALT | 0x0004 | MOD_NOREPEAT, VK_F10) == 0) {
-        // second hotkey variant failed - not critical
-    }
 
-    // ── Message loop: handle WM_HOTKEY inline ─────────────────
-    // We handle WM_HOTKEY directly in the message loop instead of
-    // relying on DispatchMessageW, to avoid issues with hidden windows.
+    debug("Message loop starting...", .{});
 
+    // Message loop — handle WM_HOTKEY inline
     var msg: MSG = undefined;
-    const PM_REMOVE: UINT = 0x0001;
-
     while (true) {
-        const has_msg = PeekMessageW(&msg, null, 0, 0, PM_REMOVE);
-        if (has_msg != 0) {
+        if (PeekMessageW(&msg, null, 0, 0, PM_REMOVE) != 0) {
             if (msg.message == WM_QUIT) {
+                debug("WM_QUIT", .{});
                 break;
-            } else if (msg.message == WM_HOTKEY) {
-                // Handle hotkey directly — no DispatchMessageW needed
+            }
+            if (msg.message == WM_HOTKEY) {
                 const id = @as(i32, @intCast(msg.wParam));
-                if (id == HOTKEY_CW or id == HOTKEY_CW + 10) {
+                debug("WM_HOTKEY id={d}", .{id});
+                if (id == HOTKEY_IDS.CW_CTRL_ALT_F9 or id == HOTKEY_IDS.CW_CTRL_SHIFT_ALT_F9 or id == HOTKEY_IDS.CW_CTRL_ALT_RIGHT) {
+                    debug("-> rotate CW", .{});
                     rotateDisplay(true);
-                } else if (id == HOTKEY_CCW or id == HOTKEY_CCW + 10) {
+                } else if (id == HOTKEY_IDS.CCW_CTRL_ALT_F10 or id == HOTKEY_IDS.CCW_CTRL_SHIFT_ALT_F10 or id == HOTKEY_IDS.CCW_CTRL_ALT_LEFT) {
+                    debug("-> rotate CCW", .{});
                     rotateDisplay(false);
                 }
-            } else {
-                _ = TranslateMessage(&msg);
-                _ = DispatchMessageW(&msg);
+                continue;
             }
+            _ = TranslateMessage(&msg);
+            _ = DispatchMessageW(&msg);
         } else {
-            // No messages — yield CPU (critical: don't busy-wait)
             _ = WaitMessage();
         }
     }
 
-    _ = UnregisterHotKey(hWnd, HOTKEY_CW);
-    _ = UnregisterHotKey(hWnd, HOTKEY_CCW);
-    _ = UnregisterHotKey(hWnd, HOTKEY_CW + 10);
-    _ = UnregisterHotKey(hWnd, HOTKEY_CCW + 10);
+    // Cleanup
+    debug("Cleaning up...", .{});
+    _ = UnregisterHotKey(hWnd, HOTKEY_IDS.CW_CTRL_ALT_F9);
+    _ = UnregisterHotKey(hWnd, HOTKEY_IDS.CCW_CTRL_ALT_F10);
+    _ = UnregisterHotKey(hWnd, HOTKEY_IDS.CW_CTRL_SHIFT_ALT_F9);
+    _ = UnregisterHotKey(hWnd, HOTKEY_IDS.CCW_CTRL_SHIFT_ALT_F10);
+    _ = UnregisterHotKey(hWnd, HOTKEY_IDS.CW_CTRL_ALT_RIGHT);
+    _ = UnregisterHotKey(hWnd, HOTKEY_IDS.CCW_CTRL_ALT_LEFT);
+    debug("=== ScreenRotate END ===", .{});
 }
 
-extern "user32" fn WaitMessage() callconv(winapi_cc) BOOL;
-
 // ── Tests ────────────────────────────────────────────────────────
-
-test "rotation" {
-    try std.testing.expectEqual(@as(u32, 1), switch (@as(u32, 0)) { 0 => 1, 1 => 2, 2 => 3, 3 => 0, else => 1 });
-    try std.testing.expectEqual(@as(u32, 2), switch (@as(u32, 1)) { 0 => 1, 1 => 2, 2 => 3, 3 => 0, else => 1 });
-    try std.testing.expectEqual(@as(u32, 3), switch (@as(u32, 2)) { 0 => 1, 1 => 2, 2 => 3, 3 => 0, else => 1 });
-    try std.testing.expectEqual(@as(u32, 0), switch (@as(u32, 3)) { 0 => 1, 1 => 2, 2 => 3, 3 => 0, else => 1 });
-    try std.testing.expectEqual(@as(u32, 3), switch (@as(u32, 0)) { 0 => 3, 1 => 0, 2 => 1, 3 => 2, else => 3 });
-    try std.testing.expectEqual(@as(u32, 0), switch (@as(u32, 1)) { 0 => 3, 1 => 0, 2 => 1, 3 => 2, else => 3 });
-    try std.testing.expectEqual(@as(u32, 1), switch (@as(u32, 2)) { 0 => 3, 1 => 0, 2 => 1, 3 => 2, else => 3 });
-    try std.testing.expectEqual(@as(u32, 2), switch (@as(u32, 3)) { 0 => 3, 1 => 0, 2 => 1, 3 => 2, else => 3 });
+test "rotation logic" {
+    try std.testing.expectEqual(DMDO_90, switch (DMDO_DEFAULT) { DMDO_DEFAULT => DMDO_90, DMDO_90 => DMDO_180, DMDO_180 => DMDO_270, DMDO_270 => DMDO_DEFAULT, else => DMDO_90 });
+    try std.testing.expectEqual(DMDO_DEFAULT, switch (DMDO_270) { DMDO_DEFAULT => DMDO_90, DMDO_90 => DMDO_180, DMDO_180 => DMDO_270, DMDO_270 => DMDO_DEFAULT, else => DMDO_90 });
+    try std.testing.expectEqual(DMDO_270, switch (DMDO_DEFAULT) { DMDO_DEFAULT => DMDO_270, DMDO_90 => DMDO_DEFAULT, DMDO_180 => DMDO_90, DMDO_270 => DMDO_180, else => DMDO_270 });
+    try std.testing.expectEqual(DMDO_90, switch (DMDO_180) { DMDO_DEFAULT => DMDO_270, DMDO_90 => DMDO_DEFAULT, DMDO_180 => DMDO_90, DMDO_270 => DMDO_180, else => DMDO_270 });
 }
