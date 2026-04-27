@@ -15,6 +15,7 @@ const WCHAR = u16;
 const WORD = u16;
 const SHORT = i16;
 const UINT = win.UINT;
+const UINT32 = u32;
 const WPARAM = win.WPARAM;
 const LPARAM = win.LPARAM;
 const LRESULT = win.LRESULT;
@@ -46,6 +47,19 @@ const DISP_CHANGE_BADMODE: LONG = -2;
 const DISP_CHANGE_FAILED: LONG = -1;
 const DISP_CHANGE_RESTART: LONG = 1;
 const ENUM_CURRENT_SETTINGS: DWORD = 0xFFFFFFFF;
+
+// ── DisplayConfig API constants (Windows 7+) ─────────────────
+const QDC_ONLY_ACTIVE_PATHS: UINT32 = 2;
+const SDC_APPLY: UINT32 = 0x00000080;
+const SDC_USE_SUPPLIED_DISPLAY_CONFIG: UINT32 = 0x00000020;
+const SDC_ALLOW_CHANGES: UINT32 = 0x00000400;
+const DISPLAYCONFIG_PATH_ACTIVE: UINT32 = 0x00000001;
+
+// DISPLAYCONFIG_ROTATION
+const DISPLAYCONFIG_ROTATION_IDENTITY: UINT32 = 1;
+const DISPLAYCONFIG_ROTATION_ROTATE90: UINT32 = 2;
+const DISPLAYCONFIG_ROTATION_ROTATE180: UINT32 = 3;
+const DISPLAYCONFIG_ROTATION_ROTATE270: UINT32 = 4;
 const WM_DESTROY = 0x0002;
 const WM_QUIT = 0x0012;
 const WM_HOTKEY = 0x0312;
@@ -164,6 +178,89 @@ const SECURITY_ATTRIBUTES = extern struct {
     bInheritHandle: BOOL,
 };
 
+// ── DisplayConfig types (Windows 7+, exact SDK layout) ─────────
+
+const LUUID = extern struct {
+    LowPart: DWORD,
+    HighPart: LONG,
+};
+
+const DISPLAYCONFIG_2DREGION = extern struct {
+    cx: DWORD,
+    cy: DWORD,
+};
+
+const DISPLAYCONFIG_RATIONAL = extern struct {
+    Numerator: UINT32,
+    Denominator: UINT32,
+};
+
+const DISPLAYCONFIG_VIDEO_SIGNAL_INFO = extern struct {
+    pixelRate: u64,
+    hSyncFreq: DISPLAYCONFIG_RATIONAL,
+    vSyncFreq: DISPLAYCONFIG_RATIONAL,
+    activeSize: DISPLAYCONFIG_2DREGION,
+    totalSize: DISPLAYCONFIG_2DREGION,
+    videoStandard: UINT32,
+    scanLineOrdering: UINT32,
+};
+
+const DISPLAYCONFIG_TARGET_MODE = extern struct {
+    targetVideoSignalInfo: DISPLAYCONFIG_VIDEO_SIGNAL_INFO,
+};
+
+const DISPLAYCONFIG_SOURCE_MODE = extern struct {
+    width: DWORD,
+    height: DWORD,
+    pixelFormat: DWORD,
+    position: DISPLAYCONFIG_2DREGION,
+};
+
+const DISPLAYCONFIG_DESKTOP_IMAGE_INFO = extern struct {
+    PathSourceSize: DISPLAYCONFIG_2DREGION,
+    DesktopImageRegion: DISPLAYCONFIG_2DREGION,
+    DesktopImageClip: DISPLAYCONFIG_2DREGION,
+};
+
+const DISPLAYCONFIG_MODE_INFO_UNION = extern union {
+    targetMode: DISPLAYCONFIG_TARGET_MODE,
+    sourceMode: DISPLAYCONFIG_SOURCE_MODE,
+    desktopImageInfo: DISPLAYCONFIG_DESKTOP_IMAGE_INFO,
+};
+
+const DISPLAYCONFIG_MODE_INFO = extern struct {
+    infoType: UINT32,
+    id: UINT32,
+    adapterId: LUUID,
+    u: DISPLAYCONFIG_MODE_INFO_UNION,
+};
+
+const DISPLAYCONFIG_PATH_SOURCE_INFO = extern struct {
+    adapterId: LUUID,
+    id: UINT32,
+    modeInfoIdx: UINT32,
+    cloneGroupId: UINT32,
+};
+
+const DISPLAYCONFIG_PATH_TARGET_INFO = extern struct {
+    adapterId: LUUID,
+    id: UINT32,
+    modeInfoIdx: UINT32,
+    outputTechnology: UINT32,
+    rotation: UINT32,
+    scaling: UINT32,
+    refreshRate: DISPLAYCONFIG_RATIONAL,
+    scanLineOrdering: UINT32,
+    targetAvailable: BOOL,
+    statusFlags: UINT32,
+};
+
+const DISPLAYCONFIG_PATH_INFO = extern struct {
+    sourceInfo: DISPLAYCONFIG_PATH_SOURCE_INFO,
+    targetInfo: DISPLAYCONFIG_PATH_TARGET_INFO,
+    flags: UINT32,
+};
+
 // ── Extern functions ────────────────────────────────────────────
 extern "user32" fn ChangeDisplaySettingsExW(
     lpszDeviceName: ?LPCWSTR, lpDevMode: ?*DEVMODEW,
@@ -198,6 +295,30 @@ extern "user32" fn DispatchMessageW(lpMsg: *const anyopaque) callconv(winapi_cc)
 extern "user32" fn PostQuitMessage(nExitCode: i32) callconv(winapi_cc) void;
 extern "user32" fn MessageBoxW(hWnd: ?HWND, lpText: LPCWSTR, lpCaption: LPCWSTR, uType: UINT) callconv(winapi_cc) i32;
 extern "user32" fn WaitMessage() callconv(winapi_cc) BOOL;
+
+// ── DisplayConfig API (Windows 7+, user32.dll) ──────────────────
+extern "user32" fn GetDisplayConfigBufferSizes(
+    flags: UINT32,
+    numPathArrayElements: *UINT32,
+    numModeInfoArrayElements: *UINT32,
+) callconv(winapi_cc) LONG;
+
+extern "user32" fn QueryDisplayConfig(
+    flags: UINT32,
+    numPathArrayElements: *UINT32,
+    pathArray: ?[*]DISPLAYCONFIG_PATH_INFO,
+    numModeInfoArrayElements: *UINT32,
+    modeInfoArray: ?[*]DISPLAYCONFIG_MODE_INFO,
+    currentTopologyId: ?*anyopaque,
+) callconv(winapi_cc) LONG;
+
+extern "user32" fn SetDisplayConfig(
+    numPathArrayElements: UINT32,
+    pathArray: ?[*]const DISPLAYCONFIG_PATH_INFO,
+    numModeInfoArrayElements: UINT32,
+    modeInfoArray: ?[*]const DISPLAYCONFIG_MODE_INFO,
+    flags: UINT32,
+) callconv(winapi_cc) LONG;
 
 extern "kernel32" fn GetModuleHandleW(lpModuleName: ?LPCWSTR) callconv(winapi_cc) ?HINSTANCE;
 extern "kernel32" fn GetModuleFileNameW(hModule: ?HINSTANCE, lpFilename: [*]u16, nSize: DWORD) callconv(winapi_cc) DWORD;
@@ -265,27 +386,158 @@ fn showError(msg: LPCWSTR) void {
     _ = MessageBoxW(null, msg, W("ScreenRotate Error").ptr, MB_OK | MB_ICONERROR);
 }
 
-// ── Rotation (CDS_TEST + fallback, full field set) ──────────────
+// ── Rotation (SetDisplayConfig API, fallback to ChangeDisplaySettingsExW) ─
 
 fn rotateDisplay(cw: bool) void {
     debug("rotateDisplay(cw={})", .{cw});
 
-    // Get current display mode via EnumDisplaySettings
+    // ── Step 1: Query buffer sizes ──
+    var numPaths: UINT32 = 0;
+    var numModes: UINT32 = 0;
+    var status = GetDisplayConfigBufferSizes(QDC_ONLY_ACTIVE_PATHS, &numPaths, &numModes);
+    if (status != 0) {
+        debug("GetDisplayConfigBufferSizes FAILED: {d}, trying fallback", .{status});
+        retryWithSwappedResolution(cw);
+        return;
+    }
+    debug("GetDisplayConfigBufferSizes: {d} paths, {d} modes", .{ numPaths, numModes });
+
+    if (numPaths == 0 or numModes == 0) {
+        debug("No paths or modes available, trying fallback", .{});
+        retryWithSwappedResolution(cw);
+        return;
+    }
+
+    // ── Step 2: Allocate arrays ──
+    const allocator = std.heap.page_allocator;
+    const pathArray = allocator.alloc(DISPLAYCONFIG_PATH_INFO, numPaths) catch {
+        debug("Allocation failed for path array, trying fallback", .{});
+        retryWithSwappedResolution(cw);
+        return;
+    };
+    defer allocator.free(pathArray);
+    const modeInfoArray = allocator.alloc(DISPLAYCONFIG_MODE_INFO, numModes) catch {
+        debug("Allocation failed for mode info array, trying fallback", .{});
+        retryWithSwappedResolution(cw);
+        return;
+    };
+    defer allocator.free(modeInfoArray);
+
+    // ── Step 3: Query current display config ──
+    status = QueryDisplayConfig(
+        QDC_ONLY_ACTIVE_PATHS,
+        &numPaths,
+        pathArray.ptr,
+        &numModes,
+        modeInfoArray.ptr,
+        null,
+    );
+    if (status != 0) {
+        debug("QueryDisplayConfig FAILED: {d}, trying fallback", .{status});
+        retryWithSwappedResolution(cw);
+        return;
+    }
+    debug("QueryDisplayConfig OK: got {d} paths, {d} modes", .{ numPaths, numModes });
+
+    // ── Step 4: Find the first active path ──
+    var pathIdx: UINT32 = 0;
+    var found = false;
+    while (pathIdx < numPaths) : (pathIdx += 1) {
+        if (pathArray[pathIdx].flags & DISPLAYCONFIG_PATH_ACTIVE != 0) {
+            found = true;
+            break;
+        }
+    }
+    if (!found) {
+        debug("No active path found in {d} paths, trying fallback", .{numPaths});
+        retryWithSwappedResolution(cw);
+        return;
+    }
+    debug("Active path at index {d}", .{pathIdx});
+
+    // ── Step 5: Read current rotation and compute new one ──
+    const curRotation = pathArray[pathIdx].targetInfo.rotation;
+    debug("Current rotation (DISPLAYCONFIG): {d}", .{curRotation});
+
+    // Map DISPLAYCONFIG_ROTATION (1-4) → DMDO (0-3)
+    const curDMDO: DWORD = switch (curRotation) {
+        DISPLAYCONFIG_ROTATION_IDENTITY => DMDO_DEFAULT,
+        DISPLAYCONFIG_ROTATION_ROTATE90 => DMDO_90,
+        DISPLAYCONFIG_ROTATION_ROTATE180 => DMDO_180,
+        DISPLAYCONFIG_ROTATION_ROTATE270 => DMDO_270,
+        else => DMDO_DEFAULT,
+    };
+    debug("Current orientation (DMDO): {d}", .{curDMDO});
+
+    // Calculate next orientation — same CW/CCW logic as before
+    const nextDMDO: DWORD = if (cw)
+        switch (curDMDO) {
+            DMDO_DEFAULT => DMDO_90,
+            DMDO_90 => DMDO_180,
+            DMDO_180 => DMDO_270,
+            DMDO_270 => DMDO_DEFAULT,
+            else => DMDO_90,
+        }
+    else
+        switch (curDMDO) {
+            DMDO_DEFAULT => DMDO_270,
+            DMDO_90 => DMDO_DEFAULT,
+            DMDO_180 => DMDO_90,
+            DMDO_270 => DMDO_180,
+            else => DMDO_270,
+        };
+    debug("Target orientation (DMDO): {d}", .{nextDMDO});
+
+    // Map DMDO (0-3) → DISPLAYCONFIG_ROTATION (1-4)
+    const nextRotation: UINT32 = switch (nextDMDO) {
+        DMDO_DEFAULT => DISPLAYCONFIG_ROTATION_IDENTITY,
+        DMDO_90 => DISPLAYCONFIG_ROTATION_ROTATE90,
+        DMDO_180 => DISPLAYCONFIG_ROTATION_ROTATE180,
+        DMDO_270 => DISPLAYCONFIG_ROTATION_ROTATE270,
+        else => DISPLAYCONFIG_ROTATION_IDENTITY,
+    };
+    debug("Target rotation (DISPLAYCONFIG): {d}", .{nextRotation});
+
+    // ── Step 6: Modify the path's target rotation ──
+    pathArray[pathIdx].targetInfo.rotation = nextRotation;
+
+    // ── Step 7: Apply via SetDisplayConfig ──
+    status = SetDisplayConfig(
+        numPaths,
+        pathArray.ptr,
+        numModes,
+        modeInfoArray.ptr,
+        SDC_APPLY | SDC_USE_SUPPLIED_DISPLAY_CONFIG | SDC_ALLOW_CHANGES,
+    );
+    debug("SetDisplayConfig result={d} (0=success)", .{status});
+
+    if (status == 0) {
+        debug("SetDisplayConfig SUCCESS!", .{});
+    } else {
+        debug("SetDisplayConfig FAILED ({d}), trying ChangeDisplaySettingsExW fallback", .{status});
+        retryWithSwappedResolution(cw);
+    }
+}
+
+/// Fallback: use EnumDisplaySettingsW + ChangeDisplaySettingsExW with swapped
+/// pels_width/pels_height (same as the original function's approach).
+fn retryWithSwappedResolution(cw: bool) void {
+    debug("retryWithSwappedResolution(cw={})", .{cw});
+
     var dm: DEVMODEW = std.mem.zeroes(DEVMODEW);
     dm.size = @sizeOf(DEVMODEW);
     debug("DEVMODEW.sizeOf={d}", .{@sizeOf(DEVMODEW)});
 
     if (EnumDisplaySettingsW(null, ENUM_CURRENT_SETTINGS, &dm) == 0) {
-        debug("EnumDisplaySettingsW FAILED", .{});
+        debug("  EnumDisplaySettingsW FAILED", .{});
         return;
     }
 
-    debug("EnumDisplaySettingsW fields=0x{x} pels={d}x{d} bpp={d} freq={d}",
+    debug("  fields=0x{x} pels={d}x{d} bpp={d} freq={d}",
         .{ dm.fields, dm.pels_width, dm.pels_height, dm.bits_per_pel, dm.display_frequency });
 
-    // Calculate next orientation
     const cur = dm.u.display.display_orientation;
-    debug("Current orientation: {d}", .{cur});
+    debug("  Current orientation: {d}", .{cur});
 
     const next = if (cw)
         switch (cur) {
@@ -303,51 +555,49 @@ fn rotateDisplay(cw: bool) void {
             DMDO_270 => DMDO_180,
             else => DMDO_270,
         };
-    debug("Target orientation: {d}", .{next});
+    debug("  Target orientation: {d}", .{next});
 
-    // Set the orientation
     dm.u.display.display_orientation = next;
     dm.u.display.display_fixed_output = 0;
 
-    // Set ALL necessary field flags (preserve existing + add orientation)
-    dm.fields |= DM_DISPLAYORIENTATION;
-    dm.fields |= DM_BITSPERPEL | DM_PELSWIDTH | DM_PELSHEIGHT | DM_DISPLAYFREQUENCY;
+    // Swap pels_width and pels_height since 90°/270° rotation swaps them
+    const temp = dm.pels_width;
+    dm.pels_width = dm.pels_height;
+    dm.pels_height = temp;
 
-    // Strategy 1: CDS_TEST first, then CDS_RESET (no UPDATEREGISTRY)
-    debug("Attempting CDS_TEST...", .{});
+    dm.fields = DM_DISPLAYORIENTATION | DM_BITSPERPEL | DM_PELSWIDTH | DM_PELSHEIGHT | DM_DISPLAYFREQUENCY;
+
+    debug("  Attempting CDS_TEST...", .{});
     var result = ChangeDisplaySettingsExW(null, &dm, null, CDS_TEST, null);
-    debug("CDS_TEST result={d}", .{result});
+    debug("  CDS_TEST result={d}", .{result});
 
     if (result == DISP_CHANGE_SUCCESSFUL) {
-        debug("CDS_TEST OK, applying with CDS_RESET...", .{});
+        debug("  CDS_TEST OK, applying with CDS_RESET...", .{});
         result = ChangeDisplaySettingsExW(null, &dm, null, CDS_RESET, null);
-        debug("CDS_RESET result={d} (0=OK)", .{result});
+        debug("  CDS_RESET result={d} (0=OK)", .{result});
     } else {
-        // Strategy 2: try without explicit width/height (orientation-only)
-        debug("CDS_TEST failed, trying orientation-only approach...", .{});
-        dm.fields = DM_DISPLAYORIENTATION; // only orientation
+        debug("  CDS_TEST failed, trying orientation-only...", .{});
+        dm.fields = DM_DISPLAYORIENTATION;
         result = ChangeDisplaySettingsExW(null, &dm, null, CDS_TEST, null);
-        debug("CDS_TEST (orientation-only) result={d}", .{result});
+        debug("  CDS_TEST (orientation-only) result={d}", .{result});
 
         if (result == DISP_CHANGE_SUCCESSFUL) {
-            debug("Orientation-only CDS_TEST OK, applying...", .{});
+            debug("  Orientation-only CDS_TEST OK, applying...", .{});
             result = ChangeDisplaySettingsExW(null, &dm, null, CDS_RESET, null);
-            debug("CDS_RESULT result={d}", .{result});
+            debug("  CDS_RESULT result={d}", .{result});
         } else {
-            // Strategy 3: try with CDS_RESET directly
-            debug("CDS_TEST failed, trying direct CDS_RESET with primary flag...", .{});
+            debug("  Trying direct CDS_RESET with primary flag...", .{});
             dm.fields = DM_DISPLAYORIENTATION;
             dm.u.display.display_orientation = next;
             result = ChangeDisplaySettingsExW(null, &dm, null, CDS_RESET | CDS_SET_PRIMARY, null);
-            debug("CDS_RESET|CDS_SET_PRIMARY result={d} err={d}", .{ result, GetLastError() });
+            debug("  CDS_RESET|CDS_SET_PRIMARY result={d} err={d}", .{ result, GetLastError() });
         }
     }
 
-    if (result != DISP_CHANGE_SUCCESSFUL) {
-        debug("All rotation attempts failed. Last result={d} err={d}",
-            .{ result, GetLastError() });
+    if (result == DISP_CHANGE_SUCCESSFUL) {
+        debug("  Fallback rotation SUCCESS!", .{});
     } else {
-        debug("Rotation SUCCESS!", .{});
+        debug("  All fallback attempts failed. Last result={d} err={d}", .{ result, GetLastError() });
     }
 }
 
