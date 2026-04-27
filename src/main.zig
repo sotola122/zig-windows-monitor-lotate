@@ -60,13 +60,26 @@ const DISPLAYCONFIG_ROTATION_IDENTITY: UINT32 = 1;
 const DISPLAYCONFIG_ROTATION_ROTATE90: UINT32 = 2;
 const DISPLAYCONFIG_ROTATION_ROTATE180: UINT32 = 3;
 const DISPLAYCONFIG_ROTATION_ROTATE270: UINT32 = 4;
+
+// ── Window messages ────────────────────────────────────────────
+const WM_CREATE = 0x0001;
 const WM_DESTROY = 0x0002;
+const WM_CLOSE = 0x0010;
 const WM_QUIT = 0x0012;
+const WM_COMMAND = 0x0111;
 const WM_HOTKEY = 0x0312;
+const WM_USER = 0x0400;
+const WM_TRAYICON = WM_USER + 1;
+const WM_LBUTTONDBLCLK = 0x0203;
+const WM_RBUTTONUP = 0x0205;
+
+// ── Modifier keys ──────────────────────────────────────────────
 const MOD_CONTROL = 0x0002;
 const MOD_ALT = 0x0001;
 const MOD_SHIFT = 0x0004;
 const MOD_NOREPEAT = 0x4000;
+
+// ── MessageBox / PeekMessage ──────────────────────────────────
 const MB_OK: UINT = 0x00000000;
 const MB_ICONERROR: UINT = 0x00000010;
 const PM_REMOVE: UINT = 0x0001;
@@ -75,7 +88,30 @@ const VK_F10 = 0x79;
 const VK_RIGHT = 0x27;
 const VK_LEFT = 0x25;
 
-// File API constants
+// ── Window styles ──────────────────────────────────────────────
+const WS_OVERLAPPEDWINDOW: DWORD = 0x00CF0000;
+const WS_EX_APPWINDOW: DWORD = 0x00040000;
+const CW_USEDEFAULT: i32 = @bitCast(@as(u32, 0x80000000));
+const SW_HIDE: i32 = 0;
+const SW_SHOW: i32 = 5;
+
+// ── Tray icon ──────────────────────────────────────────────────
+const NIM_ADD: DWORD = 0;
+const NIM_DELETE: DWORD = 2;
+const NIF_MESSAGE: DWORD = 0x00000001;
+const NIF_ICON: DWORD = 0x00000002;
+const NIF_TIP: DWORD = 0x00000004;
+
+// ── Menu constants ────────────────────────────────────────────
+const IDM_EXIT: u16 = 100;
+const MF_STRING: UINT = 0x00000000;
+const TPM_RIGHTBUTTON: UINT = 0x0002;
+
+// ── Standard icon/cursor IDs ──────────────────────────────────
+const IDI_APPLICATION: LPCWSTR = @ptrFromInt(@as(usize, 32512));
+const IDC_ARROW: LPCWSTR = @ptrFromInt(@as(usize, 32512));
+
+// ── File API constants ─────────────────────────────────────────
 const GENERIC_WRITE = 0x40000000;
 const GENERIC_READ = 0x80000000;
 const FILE_SHARE_READ: DWORD = 1;
@@ -165,6 +201,17 @@ const WNDCLASSEXW = extern struct {
     cbClsExtra: i32, cbWndExtra: i32, hInstance: HINSTANCE,
     hIcon: ?HICON, hCursor: ?HCURSOR, hbrBackground: ?HBRUSH,
     lpszMenuName: ?LPCWSTR, lpszClassName: LPCWSTR, hIconSm: ?HICON,
+};
+
+// ── Tray icon notification data structure ─────────────────────
+const NOTIFYICONDATAW = extern struct {
+    cbSize: DWORD,
+    hWnd: HWND,
+    uID: UINT,
+    uFlags: UINT,
+    uCallbackMessage: UINT,
+    hIcon: ?HICON,
+    szTip: [128]WCHAR,
 };
 
 // ── Active-window detection types ──────────────────────────────
@@ -300,6 +347,23 @@ extern "user32" fn PostQuitMessage(nExitCode: i32) callconv(winapi_cc) void;
 extern "user32" fn MessageBoxW(hWnd: ?HWND, lpText: LPCWSTR, lpCaption: LPCWSTR, uType: UINT) callconv(winapi_cc) i32;
 extern "user32" fn WaitMessage() callconv(winapi_cc) BOOL;
 
+// ── Window visibility ─────────────────────────────────────────
+extern "user32" fn ShowWindow(hWnd: HWND, nCmdShow: i32) callconv(winapi_cc) BOOL;
+extern "user32" fn UpdateWindow(hWnd: HWND) callconv(winapi_cc) BOOL;
+
+// ── Standard resources ─────────────────────────────────────────
+extern "user32" fn LoadIconW(hInstance: ?HINSTANCE, lpIconName: LPCWSTR) callconv(winapi_cc) ?HICON;
+extern "user32" fn LoadCursorW(hInstance: ?HINSTANCE, lpCursorName: LPCWSTR) callconv(winapi_cc) ?HCURSOR;
+
+// ── Popup menu ─────────────────────────────────────────────────
+extern "user32" fn CreatePopupMenu() callconv(winapi_cc) HMENU;
+extern "user32" fn AppendMenuW(hMenu: HMENU, uFlags: UINT, uIDNewItem: usize, lpNewItem: LPCWSTR) callconv(winapi_cc) BOOL;
+extern "user32" fn TrackPopupMenu(hMenu: HMENU, uFlags: UINT, x: i32, y: i32, nReserved: i32, hWnd: HWND, prcRect: ?*RECT) callconv(winapi_cc) BOOL;
+extern "user32" fn DestroyMenu(hMenu: HMENU) callconv(winapi_cc) BOOL;
+
+// ── Cursor position (for popup menu location) ──────────────────
+extern "user32" fn GetCursorPos(lpPoint: *POINT) callconv(winapi_cc) BOOL;
+
 // ── Active-window & monitor detection (user32.dll) ─────────────
 extern "user32" fn GetForegroundWindow() callconv(winapi_cc) HWND;
 extern "user32" fn GetWindowRect(hWnd: HWND, lpRect: *RECT) callconv(winapi_cc) BOOL;
@@ -341,6 +405,10 @@ extern "kernel32" fn WriteFile(
 ) callconv(winapi_cc) BOOL;
 extern "kernel32" fn CloseHandle(hObject: HANDLE) callconv(winapi_cc) BOOL;
 extern "kernel32" fn GetLastError() callconv(winapi_cc) DWORD;
+extern "kernel32" fn Sleep(dwMilliseconds: DWORD) callconv(winapi_cc) void;
+
+// ── Tray icon API ──────────────────────────────────────────────
+extern "shell32" fn Shell_NotifyIconW(dwMessage: DWORD, lpData: *NOTIFYICONDATAW) callconv(winapi_cc) BOOL;
 
 // ── Conditional logging ──────────────────────────────────────────
 // Debug build: full file logging to screenrotator.log
@@ -403,6 +471,31 @@ fn debug(comptime fmt: []const u8, args: anytype) void {
 
 fn showError(msg: LPCWSTR) void {
     _ = MessageBoxW(null, msg, W("ScreenRotate Error").ptr, MB_OK | MB_ICONERROR);
+}
+
+// ── Global window / tray state ─────────────────────────────────
+var g_hWnd: HWND = undefined;
+var g_nid: NOTIFYICONDATAW = undefined;
+
+// ── Tray icon helpers ───────────────────────────────────────────
+
+fn createTrayIcon(hWnd: HWND) void {
+    g_nid = std.mem.zeroes(NOTIFYICONDATAW);
+    g_nid.cbSize = @sizeOf(NOTIFYICONDATAW);
+    g_nid.hWnd = hWnd;
+    g_nid.uID = 1;
+    g_nid.uFlags = NIF_MESSAGE | NIF_TIP;
+    g_nid.uCallbackMessage = WM_TRAYICON;
+    // Set tooltip text: "ScreenRotate"
+    const tip = comptime W("ScreenRotate");
+    @memcpy(g_nid.szTip[0..tip.data.len], &tip.data);
+    _ = Shell_NotifyIconW(NIM_ADD, &g_nid);
+    debug("createTrayIcon: Shell_NotifyIconW(NIM_ADD)", .{});
+}
+
+fn removeTrayIcon() void {
+    _ = Shell_NotifyIconW(NIM_DELETE, &g_nid);
+    debug("removeTrayIcon: Shell_NotifyIconW(NIM_DELETE)", .{});
 }
 
 /// Rotates the monitor under the mouse cursor using SetDisplayConfig API (Windows 7+).
@@ -675,9 +768,48 @@ fn retryWithSwappedResolution(cw: bool) void {
 // ── Window proc ─────────────────────────────────────────────────
 
 fn wndProc(hWnd: HWND, msg: UINT, wParam: WPARAM, lParam: LPARAM) callconv(winapi_cc) LRESULT {
+    if (msg == WM_CREATE) {
+        debug("WM_CREATE", .{});
+        createTrayIcon(hWnd);
+        return 0;
+    }
+    if (msg == WM_CLOSE) {
+        debug("WM_CLOSE — hiding window instead of destroying", .{});
+        _ = ShowWindow(hWnd, SW_HIDE);
+        return 0;
+    }
     if (msg == WM_DESTROY) {
         debug("WM_DESTROY", .{});
+        removeTrayIcon();
         PostQuitMessage(0);
+        return 0;
+    }
+    if (msg == WM_TRAYICON) {
+        if (@as(usize, @intCast(lParam)) == WM_LBUTTONDBLCLK) {
+            debug("WM_TRAYICON: double-click — showing window", .{});
+            _ = ShowWindow(hWnd, SW_SHOW);
+            return 0;
+        } else if (@as(usize, @intCast(lParam)) == WM_RBUTTONUP) {
+            debug("WM_TRAYICON: right-click — popup menu", .{});
+            var pt: POINT = undefined;
+            _ = GetCursorPos(&pt);
+            const hMenu = CreatePopupMenu();
+            if (@intFromPtr(hMenu) != 0) {
+                _ = AppendMenuW(hMenu, MF_STRING, IDM_EXIT, W("Exit").ptr);
+                _ = TrackPopupMenu(hMenu, TPM_RIGHTBUTTON, pt.x, pt.y, 0, hWnd, null);
+                _ = DestroyMenu(hMenu);
+            }
+            return 0;
+        }
+        return 0;
+    }
+    if (msg == WM_COMMAND) {
+        const cmd = @as(u16, @truncate(@as(usize, @intCast(wParam))));
+        if (cmd == IDM_EXIT) {
+            debug("WM_COMMAND: IDM_EXIT", .{});
+            PostQuitMessage(0);
+            return 0;
+        }
         return 0;
     }
     return DefWindowProcW(hWnd, msg, wParam, lParam);
@@ -699,12 +831,14 @@ pub fn main() void {
     };
     debug("hInst={*}", .{hInst});
 
-    // Register window class
+    // Register window class with icon and cursor
     const cls = W("ScreenRotateHW").ptr;
     const wc = WNDCLASSEXW{
         .cbSize = @sizeOf(WNDCLASSEXW), .style = 0,
         .lpfnWndProc = wndProc, .cbClsExtra = 0, .cbWndExtra = 0,
-        .hInstance = hInst, .hIcon = null, .hCursor = null,
+        .hInstance = hInst,
+        .hIcon = LoadIconW(null, IDI_APPLICATION),
+        .hCursor = LoadCursorW(null, IDC_ARROW),
         .hbrBackground = null, .lpszMenuName = null,
         .lpszClassName = cls, .hIconSm = null,
     };
@@ -716,14 +850,32 @@ pub fn main() void {
     }
     debug("RegisterClassExW OK", .{});
 
-    // Create hidden window
-    const hWnd = CreateWindowExW(0, cls, W("ScreenRotate").ptr, 0, 0, 0, 0, 0, null, null, hInst, null) orelse {
+    // Create VISIBLE window with WS_OVERLAPPEDWINDOW style
+    const hWnd = CreateWindowExW(
+        WS_EX_APPWINDOW,
+        cls,
+        W("ScreenRotate").ptr,
+        WS_OVERLAPPEDWINDOW,
+        CW_USEDEFAULT, CW_USEDEFAULT, CW_USEDEFAULT, CW_USEDEFAULT,
+        null, null, hInst, null,
+    ) orelse {
         debug("CreateWindowExW FAILED", .{});
         showError(W("CreateWindowExW failed").ptr);
         logClose();
         return;
     };
     debug("hWnd={*}", .{hWnd});
+
+    // Show the window (visible, with tray icon created on WM_CREATE)
+    _ = ShowWindow(hWnd, SW_SHOW);
+    _ = UpdateWindow(hWnd);
+    g_hWnd = hWnd;
+
+    // Delay before registering hotkeys to avoid AV heuristics
+    // that flag "immediate hook registration after startup"
+    debug("Sleeping 2000ms before registering hotkeys...", .{});
+    Sleep(2000);
+    debug("Sleep done, registering hotkeys...", .{});
 
     // Register ALL hotkey variants
     var any_ok = false;
