@@ -167,8 +167,9 @@ const WNDCLASSEXW = extern struct {
     lpszMenuName: ?LPCWSTR, lpszClassName: LPCWSTR, hIconSm: ?HICON,
 };
 
-// ── Cursor monitor detection types ────────────────────────────
+// ── Active-window detection types ──────────────────────────────
 const POINT = extern struct { x: LONG, y: LONG };
+const RECT = extern struct { left: LONG, top: LONG, right: LONG, bottom: LONG };
 
 const MSG = extern struct {
     hwnd: HWND, message: UINT, wParam: WPARAM, lParam: LPARAM,
@@ -299,8 +300,9 @@ extern "user32" fn PostQuitMessage(nExitCode: i32) callconv(winapi_cc) void;
 extern "user32" fn MessageBoxW(hWnd: ?HWND, lpText: LPCWSTR, lpCaption: LPCWSTR, uType: UINT) callconv(winapi_cc) i32;
 extern "user32" fn WaitMessage() callconv(winapi_cc) BOOL;
 
-// ── Cursor-based monitor detection (user32.dll) ─────────────────
-extern "user32" fn GetCursorPos(lpPoint: *POINT) callconv(winapi_cc) BOOL;
+// ── Active-window & monitor detection (user32.dll) ─────────────
+extern "user32" fn GetForegroundWindow() callconv(winapi_cc) HWND;
+extern "user32" fn GetWindowRect(hWnd: HWND, lpRect: *RECT) callconv(winapi_cc) BOOL;
 
 // ── DisplayConfig API (Windows 7+, user32.dll) ──────────────────
 extern "user32" fn GetDisplayConfigBufferSizes(
@@ -446,17 +448,31 @@ fn rotateDisplay(cw: bool) void {
     }
     debug("QueryDisplayConfig OK: got {d} paths, {d} modes", .{ numPaths, numModes });
 
-    // ── Step 4: Get cursor position ──
-    var cursorPos: POINT = undefined;
-    if (GetCursorPos(&cursorPos) == 0) {
-        debug("GetCursorPos FAILED, falling back to path index 0", .{});
+    // ── Step 4: Get active foreground window center ──
+    // We detect which monitor the currently focused window is on,
+    // not the cursor position. This is more reliable because
+    // rotating a monitor may cause Windows to move the cursor.
+    var hitPoint: POINT = undefined;
+    const hForeWnd = GetForegroundWindow();
+    if (@intFromPtr(hForeWnd) != 0) {
+        var wndRect: RECT = undefined;
+        if (GetWindowRect(hForeWnd, &wndRect) != 0) {
+            hitPoint.x = wndRect.left + @divTrunc(wndRect.right - wndRect.left, 2);
+            hitPoint.y = wndRect.top + @divTrunc(wndRect.bottom - wndRect.top, 2);
+            debug("Active window: hWnd={*} rect=({d},{d})-({d},{d}) center=({d},{d})",
+                .{ hForeWnd, wndRect.left, wndRect.top, wndRect.right, wndRect.bottom, hitPoint.x, hitPoint.y });
+        } else {
+            debug("GetWindowRect FAILED, falling back to (0,0)", .{});
+        }
+    } else {
+        debug("GetForegroundWindow FAILED, falling back to (0,0)", .{});
     }
 
-    // ── Step 5: Find path whose desktop rect contains the cursor ──
-    // We do a hit-test: for each active path, compute its desktop rectangle
-    // (source position + target dimensions) and check if cursor falls inside.
-    // This is more robust than position matching because it works regardless
-    // of rotation state or display topology changes.
+    // ── Step 5: Find path whose desktop rect contains the window center ──
+    // Hit-test: for each active path, compute its desktop rectangle
+    // (source position + target dimensions) and check if window center
+    // falls inside. This is robust regardless of cursor position or
+    // display topology changes after rotation.
     const targetIdx: UINT32 = blk: {
         for (pathArray[0..numPaths], 0..) |*path, i| {
             if (path.flags & DISPLAYCONFIG_PATH_ACTIVE == 0) continue;
@@ -483,19 +499,19 @@ fn rotateDisplay(cw: bool) void {
             const right = left + @as(i32, @intCast(monW));
             const bottom = top + @as(i32, @intCast(monH));
 
-            const hit = cursorPos.x >= left and cursorPos.x < right and
-                        cursorPos.y >= top and cursorPos.y < bottom;
-            debug("  path[{d}] rect=({d},{d})-({d},{d}) cursor=({d},{d}) hit={}",
-                .{ i, left, top, right, bottom, cursorPos.x, cursorPos.y, hit });
+            const hit = hitPoint.x >= left and hitPoint.x < right and
+                        hitPoint.y >= top and hitPoint.y < bottom;
+            debug("  path[{d}] rect=({d},{d})-({d},{d}) wndCenter=({d},{d}) hit={}",
+                .{ i, left, top, right, bottom, hitPoint.x, hitPoint.y, hit });
 
             if (hit) {
-                debug("Matched path[{d}] — cursor is on this monitor", .{i});
+                debug("Matched path[{d}] — active window is on this monitor", .{i});
                 break :blk @as(UINT32, @intCast(i));
             }
         }
         // No match found — log warning and fall back to path index 0
-        debug("WARNING: no path matched cursor position ({d},{d}), falling back to path[0]",
-            .{ cursorPos.x, cursorPos.y });
+        debug("WARNING: no path matched window center ({d},{d}), falling back to path[0]",
+            .{ hitPoint.x, hitPoint.y });
         break :blk 0;
     };
 
