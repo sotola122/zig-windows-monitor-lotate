@@ -43,9 +43,9 @@ const DISP_CHANGE_SUCCESSFUL: LONG = 0;
 const ENUM_CURRENT_SETTINGS: DWORD = 0xFFFFFFFF;
 
 const WM_DESTROY = 0x0002;
+const WM_QUIT = 0x0012;
 const WM_HOTKEY = 0x0312;
 const MOD_CONTROL = 0x0002;
-const MOD_SHIFT = 0x0004;
 const MOD_ALT = 0x0001;
 const MOD_NOREPEAT = 0x4000;
 
@@ -54,21 +54,13 @@ const HOTKEY_CCW = 2;
 
 const MB_OK: UINT = 0x00000000;
 const MB_ICONERROR: UINT = 0x00000010;
-const MB_ICONINFORMATION: UINT = 0x00000040;
 
-const VK_RIGHT = 0x27;
-const VK_LEFT = 0x25;
 const VK_F9 = 0x78;
 const VK_F10 = 0x79;
 
 // ── Comptime wide string builder ───────────────────────────────
-// Build a null-terminated UTF-16 array from an ASCII string literal.
 fn W(comptime s: []const u8) type {
     return struct {
-        comptime {
-            // Validate at compile time: only ASCII chars
-            for (s) |c| if (c > 127) @compileError("non-ASCII char in wide literal");
-        }
         pub const data: [s.len:0]u16 = blk: {
             var buf: [s.len:0]u16 = undefined;
             for (s, 0..) |c, i| buf[i] = c;
@@ -77,13 +69,6 @@ fn W(comptime s: []const u8) type {
         pub const ptr: *const [s.len:0]u16 = &data;
     };
 }
-
-// Pre-defined wide string constants
-const STR_CLASS = W("ScreenRotateHW").ptr;
-const STR_TITLE = W("ScreenRotate").ptr;
-const STR_ERR_TITLE = W("ScreenRotate Error").ptr;
-const STR_WARN_TITLE = W("ScreenRotate Warning").ptr;
-const STR_OK_TITLE = W("ScreenRotate").ptr;
 
 // ── Structs ─────────────────────────────────────────────────────
 const POINTL = extern struct { x: LONG, y: LONG };
@@ -156,8 +141,8 @@ extern "user32" fn DefWindowProcW(
 
 extern "user32" fn RegisterClassExW(lpWndClass: *const WNDCLASSEXW) callconv(winapi_cc) ATOM;
 
-extern "user32" fn GetMessageW(
-    lpMsg: LPMSG, hWnd: ?HWND, wMsgFilterMin: UINT, wMsgFilterMax: UINT,
+extern "user32" fn PeekMessageW(
+    lpMsg: LPMSG, hWnd: ?HWND, wMsgFilterMin: UINT, wMsgFilterMax: UINT, wRemoveMsg: UINT,
 ) callconv(winapi_cc) BOOL;
 
 extern "user32" fn TranslateMessage(lpMsg: *const anyopaque) callconv(winapi_cc) BOOL;
@@ -173,11 +158,7 @@ extern "kernel32" fn GetModuleHandleW(lpModuleName: ?LPCWSTR) callconv(winapi_cc
 // ── Error helper ───────────────────────────────────────────────
 
 fn showError(msg: LPCWSTR) void {
-    _ = MessageBoxW(null, msg, STR_ERR_TITLE, MB_OK | MB_ICONERROR);
-}
-
-fn showInfo(msg: LPCWSTR) void {
-    _ = MessageBoxW(null, msg, STR_OK_TITLE, MB_OK | MB_ICONINFORMATION);
+    _ = MessageBoxW(null, msg, W("ScreenRotate Error").ptr, MB_OK | MB_ICONERROR);
 }
 
 // ── Rotation logic ──────────────────────────────────────────────
@@ -213,25 +194,14 @@ fn rotateDisplay(cw: bool) void {
     _ = ChangeDisplaySettingsExW(null, &devmode, null, CDS_RESET | CDS_UPDATEREGISTRY, null);
 }
 
-// ── Window procedure ────────────────────────────────────────────
+// ── Window procedure (minimal - just handles WM_DESTROY) ────────
 
 fn wndProc(hWnd: HWND, msg: UINT, wParam: WPARAM, lParam: LPARAM) callconv(winapi_cc) LRESULT {
-    switch (msg) {
-        WM_HOTKEY => {
-            const id = @as(i32, @intCast(wParam));
-            switch (id) {
-                HOTKEY_CW => rotateDisplay(true),
-                HOTKEY_CCW => rotateDisplay(false),
-                else => {},
-            }
-            return 0;
-        },
-        WM_DESTROY => {
-            PostQuitMessage(0);
-            return 0;
-        },
-        else => return DefWindowProcW(hWnd, msg, wParam, lParam),
+    if (msg == WM_DESTROY) {
+        PostQuitMessage(0);
+        return 0;
     }
+    return DefWindowProcW(hWnd, msg, wParam, lParam);
 }
 
 // ── Entry point ─────────────────────────────────────────────────
@@ -243,6 +213,9 @@ pub fn main() void {
     };
 
     // Register window class
+    const class_name = W("ScreenRotateHW").ptr;
+    const window_title = W("ScreenRotate").ptr;
+
     const wc = WNDCLASSEXW{
         .cbSize = @sizeOf(WNDCLASSEXW),
         .style = 0,
@@ -254,7 +227,7 @@ pub fn main() void {
         .hCursor = null,
         .hbrBackground = null,
         .lpszMenuName = null,
-        .lpszClassName = STR_CLASS,
+        .lpszClassName = class_name,
         .hIconSm = null,
     };
 
@@ -266,8 +239,8 @@ pub fn main() void {
     // Create hidden window
     const hWnd = CreateWindowExW(
         0,
-        STR_CLASS,
-        STR_TITLE,
+        class_name,
+        window_title,
         0, 0, 0, 0, 0,
         null, null, hInstance, null,
     ) orelse {
@@ -275,29 +248,60 @@ pub fn main() void {
         return;
     };
 
-    // Register hotkeys: Ctrl+Shift+Alt+F9 / F10
-    // (Ctrl+Alt+Arrow conflicts with Intel/NVIDIA graphics driver)
-    if (RegisterHotKey(hWnd, HOTKEY_CW, MOD_CONTROL | MOD_SHIFT | MOD_ALT | MOD_NOREPEAT, VK_F9) == 0) {
-        showError(W("Failed to register Ctrl+Shift+Alt+F9 hotkey.").ptr);
+    // Register hotkeys
+    if (RegisterHotKey(hWnd, HOTKEY_CW, MOD_CONTROL | MOD_ALT | MOD_NOREPEAT, VK_F9) == 0) {
+        showError(W("Failed to register Ctrl+Alt+F9").ptr);
         return;
     }
-    if (RegisterHotKey(hWnd, HOTKEY_CCW, MOD_CONTROL | MOD_SHIFT | MOD_ALT | MOD_NOREPEAT, VK_F10) == 0) {
-        showError(W("Failed to register Ctrl+Shift+Alt+F10 hotkey.").ptr);
+    if (RegisterHotKey(hWnd, HOTKEY_CCW, MOD_CONTROL | MOD_ALT | MOD_NOREPEAT, VK_F10) == 0) {
+        showError(W("Failed to register Ctrl+Alt+F10").ptr);
         return;
     }
+    // Fallback: also try Ctrl+Shift+Alt+F9/F10
+    if (RegisterHotKey(hWnd, HOTKEY_CW + 10, MOD_CONTROL | MOD_ALT | 0x0004 | MOD_NOREPEAT, VK_F9) == 0) {
+        // second hotkey variant failed - not critical
+    }
+    if (RegisterHotKey(hWnd, HOTKEY_CCW + 10, MOD_CONTROL | MOD_ALT | 0x0004 | MOD_NOREPEAT, VK_F10) == 0) {
+        // second hotkey variant failed - not critical
+    }
 
-    showInfo(W("ScreenRotate started!\n\nCtrl+Shift+Alt+F9  = Rotate CW\nCtrl+Shift+Alt+F10 = Rotate CCW").ptr);
+    // ── Message loop: handle WM_HOTKEY inline ─────────────────
+    // We handle WM_HOTKEY directly in the message loop instead of
+    // relying on DispatchMessageW, to avoid issues with hidden windows.
 
-    // Message loop
     var msg: MSG = undefined;
-    while (GetMessageW(&msg, null, 0, 0) != 0) {
-        _ = TranslateMessage(&msg);
-        _ = DispatchMessageW(&msg);
+    const PM_REMOVE: UINT = 0x0001;
+
+    while (true) {
+        const has_msg = PeekMessageW(&msg, null, 0, 0, PM_REMOVE);
+        if (has_msg != 0) {
+            if (msg.message == WM_QUIT) {
+                break;
+            } else if (msg.message == WM_HOTKEY) {
+                // Handle hotkey directly — no DispatchMessageW needed
+                const id = @as(i32, @intCast(msg.wParam));
+                if (id == HOTKEY_CW or id == HOTKEY_CW + 10) {
+                    rotateDisplay(true);
+                } else if (id == HOTKEY_CCW or id == HOTKEY_CCW + 10) {
+                    rotateDisplay(false);
+                }
+            } else {
+                _ = TranslateMessage(&msg);
+                _ = DispatchMessageW(&msg);
+            }
+        } else {
+            // No messages — yield CPU (critical: don't busy-wait)
+            _ = WaitMessage();
+        }
     }
 
     _ = UnregisterHotKey(hWnd, HOTKEY_CW);
     _ = UnregisterHotKey(hWnd, HOTKEY_CCW);
+    _ = UnregisterHotKey(hWnd, HOTKEY_CW + 10);
+    _ = UnregisterHotKey(hWnd, HOTKEY_CCW + 10);
 }
+
+extern "user32" fn WaitMessage() callconv(winapi_cc) BOOL;
 
 // ── Tests ────────────────────────────────────────────────────────
 
