@@ -342,12 +342,21 @@ extern "kernel32" fn WriteFile(
 extern "kernel32" fn CloseHandle(hObject: HANDLE) callconv(winapi_cc) BOOL;
 extern "kernel32" fn GetLastError() callconv(winapi_cc) DWORD;
 
+// ── Conditional logging ──────────────────────────────────────────
+// Debug build: full file logging to screenrotator.log
+// ReleaseSmall build: all logging stripped at compile time
+const enable_logging = switch (@import("builtin").mode) {
+    .Debug => true,
+    else => false,
+};
+
 // ── File logger ──────────────────────────────────────────────────
 
 var gLogFile: HANDLE = undefined;
 var gLogBuf: [512]u8 = undefined;
 
 fn logOpen() void {
+    if (comptime !enable_logging) return;
     var exe_buf: [260]u16 = undefined;
     const len = GetModuleFileNameW(null, &exe_buf, exe_buf.len);
     if (len == 0 or len >= exe_buf.len) {
@@ -376,12 +385,14 @@ fn logOpen() void {
 }
 
 fn logClose() void {
+    if (comptime !enable_logging) return;
     if (@intFromPtr(gLogFile) != @intFromPtr(INVALID_HANDLE_VALUE)) {
         _ = CloseHandle(gLogFile);
     }
 }
 
 fn debug(comptime fmt: []const u8, args: anytype) void {
+    if (comptime !enable_logging) return;
     if (@intFromPtr(gLogFile) == @intFromPtr(INVALID_HANDLE_VALUE)) return;
     const ts = std.time.milliTimestamp();
     const prefix = std.fmt.bufPrint(&gLogBuf, "[{d}] ", .{ts}) catch return;

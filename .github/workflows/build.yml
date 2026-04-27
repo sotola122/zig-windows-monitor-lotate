@@ -30,7 +30,7 @@ jobs:
   build:
     strategy:
       matrix:
-        build-mode: [ReleaseSafe, ReleaseSmall]
+        build-mode: [Debug, ReleaseSmall]
 
     runs-on: windows-latest
 
@@ -49,7 +49,6 @@ jobs:
         shell: pwsh
         run: |
           if (-not (Test-Path "zig-out\bin\ScreenRotate.exe")) {
-            # Also check for .exe in zig-out/bin/
             Get-ChildItem -Recurse -Filter "ScreenRotate.exe" | ForEach-Object { Write-Output "Found: $($_.FullName)" }
             Write-Error "ScreenRotate.exe not found"
             exit 1
@@ -63,13 +62,10 @@ jobs:
           $stream = [System.IO.File]::OpenRead("zig-out\bin\ScreenRotate.exe")
           $reader = [System.IO.BinaryReader]::new($stream)
           try {
-            # PE offset (e_lfanew) is at 0x3C in DOS header
             $stream.Seek(0x3C, [System.IO.SeekOrigin]::Begin) | Out-Null
             $peOffset = $reader.ReadInt32()
-            # Subsystem is at PE offset + 0x14 (after PE signature + COFF header)
             $stream.Seek($peOffset + 0x14, [System.IO.SeekOrigin]::Begin) | Out-Null
             $subsystem = $reader.ReadUInt16()
-            # 2 = WINDOWS_GUI, 3 = WINDOWS_CONSOLE
             if ($subsystem -eq 2) {
               Write-Output "✓ Subsystem: Windows GUI (correct)"
             } else {
@@ -77,6 +73,14 @@ jobs:
             }
           } finally {
             $reader.Dispose()
+          }
+
+      - name: Rename Artifact (add build-mode suffix)
+        shell: pwsh
+        run: |
+          Rename-Item "zig-out\bin\ScreenRotate.exe" "ScreenRotate-${{ matrix.build-mode }}.exe"
+          if (Test-Path "zig-out\bin\ScreenRotate.pdb") {
+            Rename-Item "zig-out\bin\ScreenRotate.pdb" "ScreenRotate-${{ matrix.build-mode }}.pdb"
           }
 
       - name: Upload Artifact
@@ -105,6 +109,7 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           files: |
-            ScreenRotate-*.exe
-            ScreenRotate-*.pdb
+            ScreenRotate-Debug.exe
+            ScreenRotate-Debug.pdb
+            ScreenRotate-ReleaseSmall.exe
           generate_release_notes: true
