@@ -13,8 +13,8 @@ pub fn build(b: *std.Build) void {
 
     // Link Win32 libraries
     exe.linkSystemLibrary("user32");
-    _ = exe.linkSystemLibrary("kernel32");
-    _ = exe.linkSystemLibrary("shell32");
+    exe.linkSystemLibrary("shell32");
+    // kernel32 is auto-linked on Windows
 
     // Add VERSIONINFO resource (helps with antivirus false positives)
     exe.addWin32ResourceFile(.{ .file = b.path("resources/app.rc") });
@@ -24,6 +24,11 @@ pub fn build(b: *std.Build) void {
 
     // Reduce memory: smaller stack (default 1MB → 128KB)
     exe.stack_size = 131072; // 128KB
+
+    // Optimize for size: GC unused functions at link time
+    exe.link_function_sections = true;
+    exe.link_data_sections = true;
+    exe.link_gc_sections = true;
 
     b.installArtifact(exe);
 
