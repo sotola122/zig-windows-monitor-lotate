@@ -45,6 +45,7 @@ const ENUM_CURRENT_SETTINGS: DWORD = 0xFFFFFFFF;
 const WM_DESTROY = 0x0002;
 const WM_HOTKEY = 0x0312;
 const MOD_CONTROL = 0x0002;
+const MOD_SHIFT = 0x0004;
 const MOD_ALT = 0x0001;
 const MOD_NOREPEAT = 0x4000;
 
@@ -57,6 +58,8 @@ const MB_ICONINFORMATION: UINT = 0x00000040;
 
 const VK_RIGHT = 0x27;
 const VK_LEFT = 0x25;
+const VK_F9 = 0x78;
+const VK_F10 = 0x79;
 
 // ── Comptime wide string builder ───────────────────────────────
 // Build a null-terminated UTF-16 array from an ASCII string literal.
@@ -272,17 +275,18 @@ pub fn main() void {
         return;
     };
 
-    // Register hotkeys
-    if (RegisterHotKey(hWnd, HOTKEY_CW, MOD_CONTROL | MOD_ALT | MOD_NOREPEAT, VK_RIGHT) == 0) {
-        showError(W("Failed to register Ctrl+Alt+Right").ptr);
+    // Register hotkeys: Ctrl+Shift+Alt+F9 / F10
+    // (Ctrl+Alt+Arrow conflicts with Intel/NVIDIA graphics driver)
+    if (RegisterHotKey(hWnd, HOTKEY_CW, MOD_CONTROL | MOD_SHIFT | MOD_ALT | MOD_NOREPEAT, VK_F9) == 0) {
+        showError(W("Failed to register Ctrl+Shift+Alt+F9 hotkey.").ptr);
         return;
     }
-    if (RegisterHotKey(hWnd, HOTKEY_CCW, MOD_CONTROL | MOD_ALT | MOD_NOREPEAT, VK_LEFT) == 0) {
-        showError(W("Failed to register Ctrl+Alt+Left").ptr);
+    if (RegisterHotKey(hWnd, HOTKEY_CCW, MOD_CONTROL | MOD_SHIFT | MOD_ALT | MOD_NOREPEAT, VK_F10) == 0) {
+        showError(W("Failed to register Ctrl+Shift+Alt+F10 hotkey.").ptr);
         return;
     }
 
-    showInfo(W("ScreenRotate started!\n\nCtrl+Alt+Right = Rotate CW\nCtrl+Alt+Left  = Rotate CCW").ptr);
+    showInfo(W("ScreenRotate started!\n\nCtrl+Shift+Alt+F9  = Rotate CW\nCtrl+Shift+Alt+F10 = Rotate CCW").ptr);
 
     // Message loop
     var msg: MSG = undefined;
