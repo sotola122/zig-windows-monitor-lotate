@@ -122,6 +122,32 @@ extern "user32" fn EnumDisplayDevicesW(
     dwFlags: DWORD,
 ) callconv(winapi_cc) BOOL;
 
+// ── Public API (testable) ──────────────────────────────────────
+
+/// Parse a rotation argument string into its DMDO constant.
+/// Returns null for invalid strings.
+pub fn parseRotationArg(val: []const u8) ?DWORD {
+    if (std.mem.eql(u8, val, "0")) return DMDO_DEFAULT;
+    if (std.mem.eql(u8, val, "90")) return DMDO_90;
+    if (std.mem.eql(u8, val, "180")) return DMDO_180;
+    if (std.mem.eql(u8, val, "270")) return DMDO_270;
+    return null;
+}
+
+/// Determine the next orientation in a cycle.
+pub fn nextOrientation(current: DWORD) DWORD {
+    return switch (current) {
+        DMDO_DEFAULT => DMDO_90,
+        DMDO_90 => DMDO_180,
+        DMDO_180 => DMDO_270,
+        DMDO_270 => DMDO_DEFAULT,
+        else => DMDO_90,
+    };
+}
+
+/// Orientation names indexed by their DMDO value.
+pub const orientation_names = [_][]const u8{ "0°", "90°", "180°", "270°" };
+
 // ── Zero-init helper ────────────────────────────────────────────
 fn zero(comptime T: type) T {
     return std.mem.zeroes(T);
@@ -162,15 +188,7 @@ pub fn main() !void {
                 return error.MissingArg;
             }
             const val = std.mem.trim(u8, args[i], " ");
-            rotate_to = if (std.mem.eql(u8, val, "0"))
-                DMDO_DEFAULT
-            else if (std.mem.eql(u8, val, "90"))
-                DMDO_90
-            else if (std.mem.eql(u8, val, "180"))
-                DMDO_180
-            else if (std.mem.eql(u8, val, "270"))
-                DMDO_270
-            else {
+            rotate_to = parseRotationArg(val) orelse {
                 try stderr.print("Error: invalid rotation '{s}'. Use 0, 90, 180, or 270.\n", .{val});
                 return error.InvalidArg;
             };
@@ -224,13 +242,7 @@ pub fn main() !void {
 
     // ── Determine new orientation ────────────────────────────────
     const current_orientation = devmode.u.display.display_orientation;
-    const new_orientation = rotate_to orelse switch (current_orientation) {
-        DMDO_DEFAULT => DMDO_90,
-        DMDO_90 => DMDO_180,
-        DMDO_180 => DMDO_270,
-        DMDO_270 => DMDO_DEFAULT,
-        else => DMDO_90,
-    };
+    const new_orientation = rotate_to orelse nextOrientation(current_orientation);
 
     // ── Apply rotation ───────────────────────────────────────────
     devmode.fields |= DM_DISPLAYORIENTATION;
@@ -246,7 +258,6 @@ pub fn main() !void {
     );
 
     if (result == DISP_CHANGE_SUCCESSFUL) {
-        const orientation_names = [_][]const u8{ "0°", "90°", "180°", "270°" };
         const o = orientation_names[@as(usize, @intCast(new_orientation))];
         try stdout.print("✓ Screen rotated to {s}\n", .{o});
     } else if (result == DISP_CHANGE_RESTART) {
@@ -312,4 +323,32 @@ fn listAllDisplays() !void {
     if (found == 0) {
         try stdout.writeAll("  (no active displays found)\n");
     }
+}
+
+// ── Tests ────────────────────────────────────────────────────────
+
+test "parseRotationArg" {
+    try std.testing.expectEqual(DMDO_DEFAULT, parseRotationArg("0").?);
+    try std.testing.expectEqual(DMDO_90, parseRotationArg("90").?);
+    try std.testing.expectEqual(DMDO_180, parseRotationArg("180").?);
+    try std.testing.expectEqual(DMDO_270, parseRotationArg("270").?);
+    try std.testing.expectEqual(null, parseRotationArg("45"));
+    try std.testing.expectEqual(null, parseRotationArg("invalid"));
+    try std.testing.expectEqual(null, parseRotationArg(""));
+}
+
+test "nextOrientation" {
+    try std.testing.expectEqual(DMDO_90, nextOrientation(DMDO_DEFAULT));
+    try std.testing.expectEqual(DMDO_180, nextOrientation(DMDO_90));
+    try std.testing.expectEqual(DMDO_270, nextOrientation(DMDO_180));
+    try std.testing.expectEqual(DMDO_DEFAULT, nextOrientation(DMDO_270));
+    // Fallback for unknown values
+    try std.testing.expectEqual(DMDO_90, nextOrientation(999));
+}
+
+test "orientation_names" {
+    try std.testing.expectEqualStrings("0°", orientation_names[0]);
+    try std.testing.expectEqualStrings("90°", orientation_names[1]);
+    try std.testing.expectEqualStrings("180°", orientation_names[2]);
+    try std.testing.expectEqualStrings("270°", orientation_names[3]);
 }
