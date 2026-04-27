@@ -29,6 +29,8 @@ const LPMSG = *MSG;
 const WNDPROC = *const fn (HWND, UINT, WPARAM, LPARAM) callconv(winapi_cc) LRESULT;
 
 // ── Win32 constants ────────────────────────────────────────────
+const MONITOR_DEFAULTTONEAREST: DWORD = 2;
+const CCHDEVICENAME = 32;
 const DMDO_DEFAULT: DWORD = 0;
 const DMDO_90: DWORD = 1;
 const DMDO_180: DWORD = 2;
@@ -167,6 +169,19 @@ const WNDCLASSEXW = extern struct {
     lpszMenuName: ?LPCWSTR, lpszClassName: LPCWSTR, hIconSm: ?HICON,
 };
 
+// ── Cursor-based monitor detection types ───────────────────────
+const POINT = extern struct { x: LONG, y: LONG };
+const HMONITOR = *anyopaque;
+const RECT = extern struct { left: LONG, top: LONG, right: LONG, bottom: LONG };
+
+const MONITORINFOEXW = extern struct {
+    cbSize: DWORD,
+    rcMonitor: RECT,
+    rcWork: RECT,
+    dwFlags: DWORD,
+    szDevice: [CCHDEVICENAME]WCHAR,
+};
+
 const MSG = extern struct {
     hwnd: HWND, message: UINT, wParam: WPARAM, lParam: LPARAM,
     time: DWORD, pt: extern struct { x: LONG, y: LONG }, lPrivate: DWORD,
@@ -296,6 +311,11 @@ extern "user32" fn PostQuitMessage(nExitCode: i32) callconv(winapi_cc) void;
 extern "user32" fn MessageBoxW(hWnd: ?HWND, lpText: LPCWSTR, lpCaption: LPCWSTR, uType: UINT) callconv(winapi_cc) i32;
 extern "user32" fn WaitMessage() callconv(winapi_cc) BOOL;
 
+// ── Cursor-based monitor detection (user32.dll) ─────────────────
+extern "user32" fn GetCursorPos(lpPoint: *POINT) callconv(winapi_cc) BOOL;
+extern "user32" fn MonitorFromPoint(pt: POINT, dwFlags: DWORD) callconv(winapi_cc) HMONITOR;
+extern "user32" fn GetMonitorInfoW(hMonitor: HMONITOR, lpmi: *MONITORINFOEXW) callconv(winapi_cc) BOOL;
+
 // ── DisplayConfig API (Windows 7+, user32.dll) ──────────────────
 extern "user32" fn GetDisplayConfigBufferSizes(
     flags: UINT32,
@@ -386,8 +406,9 @@ fn showError(msg: LPCWSTR) void {
     _ = MessageBoxW(null, msg, W("ScreenRotate Error").ptr, MB_OK | MB_ICONERROR);
 }
 
-// ── Rotation (SetDisplayConfig API, fallback to ChangeDisplaySettingsExW) ─
-
+/// Rotates the monitor under the mouse cursor using SetDisplayConfig API (Windows 7+).
+/// Detects which monitor the cursor is on, then rotates that monitor.
+/// Falls back to ChangeDisplaySettingsExW + swapped resolution if SetDisplayConfig fails.
 fn rotateDisplay(cw: bool) void {
     debug("rotateDisplay(cw={})", .{cw});
 
@@ -439,24 +460,51 @@ fn rotateDisplay(cw: bool) void {
     }
     debug("QueryDisplayConfig OK: got {d} paths, {d} modes", .{ numPaths, numModes });
 
-    // ── Step 4: Find the first active path ──
-    var pathIdx: UINT32 = 0;
-    var found = false;
-    while (pathIdx < numPaths) : (pathIdx += 1) {
-        if (pathArray[pathIdx].flags & DISPLAYCONFIG_PATH_ACTIVE != 0) {
-            found = true;
-            break;
-        }
+    // ── Step 4: Get cursor position and find the monitor under it ──
+    var cursorPos: POINT = undefined;
+    if (GetCursorPos(&cursorPos) == 0) {
+        debug("GetCursorPos FAILED, falling back to path index 0", .{});
+        // Fall through to path index 0 below
     }
-    if (!found) {
-        debug("No active path found in {d} paths, trying fallback", .{numPaths});
-        retryWithSwappedResolution(cw);
-        return;
-    }
-    debug("Active path at index {d}", .{pathIdx});
 
-    // ── Step 5: Read current rotation and compute new one ──
-    const curRotation = pathArray[pathIdx].targetInfo.rotation;
+    const hMon = MonitorFromPoint(cursorPos, MONITOR_DEFAULTTONEAREST);
+    var mi: MONITORINFOEXW = std.mem.zeroes(MONITORINFOEXW);
+    mi.cbSize = @sizeOf(MONITORINFOEXW);
+    var matchedDevice: ?*const [CCHDEVICENAME]WCHAR = null;
+
+    if (@intFromPtr(hMon) != 0 and GetMonitorInfoW(hMon, &mi) != 0) {
+        debug("Cursor at ({d}, {d}) — target monitor rect ({d}, {d})-({d}, {d})",
+            .{ cursorPos.x, cursorPos.y, mi.rcMonitor.left, mi.rcMonitor.top, mi.rcMonitor.right, mi.rcMonitor.bottom });
+        matchedDevice = &mi.szDevice;
+    } else {
+        debug("GetMonitorInfoW FAILED or hMon is null, falling back to path index 0", .{});
+    }
+
+    // ── Step 5: Find path matching the cursor's monitor ──
+    const targetIdx: UINT32 = blk: {
+        if (matchedDevice != null) {
+            // Try to match by comparing source mode position with monitor rect origin
+            for (pathArray[0..numPaths], 0..) |*path, i| {
+                if (path.flags & DISPLAYCONFIG_PATH_ACTIVE == 0) continue;
+                const mIdx = path.sourceInfo.modeInfoIdx;
+                if (mIdx < numModes and modeInfoArray[mIdx].infoType == 1) { // 1 = source mode
+                    const srcPos = modeInfoArray[mIdx].u.sourceMode.position;
+                    if (srcPos.cx == @as(DWORD, @intCast(mi.rcMonitor.left)) and
+                        srcPos.cy == @as(DWORD, @intCast(mi.rcMonitor.top)))
+                    {
+                        debug("Matched path[{d}] to monitor at ({d}, {d})", .{ i, mi.rcMonitor.left, mi.rcMonitor.top });
+                        break :blk @as(UINT32, @intCast(i));
+                    }
+                }
+            }
+        }
+        // No match found — log warning and fall back to path index 0
+        debug("WARNING: no path matched cursor monitor, falling back to path[0]", .{});
+        break :blk 0;
+    };
+
+    // ── Step 6: Read current rotation and compute new one ──
+    const curRotation = pathArray[targetIdx].targetInfo.rotation;
     debug("Current rotation (DISPLAYCONFIG): {d}", .{curRotation});
 
     // Map DISPLAYCONFIG_ROTATION (1-4) → DMDO (0-3)
@@ -498,10 +546,21 @@ fn rotateDisplay(cw: bool) void {
     };
     debug("Target rotation (DISPLAYCONFIG): {d}", .{nextRotation});
 
-    // ── Step 6: Modify the path's target rotation ──
-    pathArray[pathIdx].targetInfo.rotation = nextRotation;
+    // Log which monitor we're rotating
+    if (matchedDevice) |dev| {
+        // Convert WCHAR[32] to a u16 slice for debug logging
+        var devName: [CCHDEVICENAME]u16 = undefined;
+        @memcpy(&devName, dev);
+        // Find null terminator for length
+        var nameLen: usize = 0;
+        while (nameLen < CCHDEVICENAME and devName[nameLen] != 0) : (nameLen += 1) {}
+        debug("Rotating monitor szDevice (first {d} chars)", .{nameLen});
+    }
 
-    // ── Step 7: Apply via SetDisplayConfig ──
+    // ── Step 7: Modify the path's target rotation ──
+    pathArray[targetIdx].targetInfo.rotation = nextRotation;
+
+    // ── Step 8: Apply via SetDisplayConfig ──
     status = SetDisplayConfig(
         numPaths,
         pathArray.ptr,
