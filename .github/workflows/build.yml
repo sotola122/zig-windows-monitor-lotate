@@ -13,48 +13,27 @@ env:
 
 jobs:
   test:
-    strategy:
-      matrix:
-        os: [windows-latest, ubuntu-latest]
-
-    runs-on: ${{ matrix.os }}
+    runs-on: windows-latest
 
     steps:
       - uses: actions/checkout@v4
 
-      - name: Setup Zig (Windows)
-        if: runner.os == 'Windows'
+      - name: Setup Zig
         shell: pwsh
         run: |
           $url = "https://ziglang.org/download/${{ env.ZIG_VERSION }}/zig-windows-x86_64-${{ env.ZIG_VERSION }}.zip"
           $zip = "$env:RUNNER_TEMP\zig.zip"
           Write-Output "Downloading Zig ${{ env.ZIG_VERSION }}..."
-          for ($i=0; $i -lt 3; $i++) {
-            curl.exe -fSL -o "$zip" "$url" 2>$null
-            if ($LASTEXITCODE -eq 0) { break }
-            Write-Output "Retry $($i+1)..."
-            Start-Sleep -Seconds 3
-          }
-          if (-not (Test-Path $zip)) { throw "Failed to download Zig" }
+          $wc = New-Object System.Net.WebClient
+          $wc.DownloadFile($url, $zip)
+          Write-Output "Downloaded, extracting..."
           Expand-Archive -Path $zip -DestinationPath "$env:RUNNER_TEMP"
           $zigDir = Get-ChildItem "$env:RUNNER_TEMP\zig-windows-x86_64-*" | Select-Object -First 1
           Add-Content -Path $env:GITHUB_PATH -Value $zigDir.FullName
-
-      - name: Setup Zig (Linux)
-        if: runner.os != 'Windows'
-        shell: bash
-        run: |
-          curl -fsSL "https://ziglang.org/download/${{ env.ZIG_VERSION }}/zig-linux-x86_64-${{ env.ZIG_VERSION }}.tar.xz" -o /tmp/zig.tar.xz
-          tar -xf /tmp/zig.tar.xz -C /tmp
-          echo "/tmp/zig-linux-x86_64-${{ env.ZIG_VERSION }}" >> $GITHUB_PATH
+          Write-Output "Zig path: $zigDir"
 
       - name: Run Unit Tests
         run: zig test src/main.zig -Dtarget=x86_64-windows
-        if: runner.os == 'Windows'
-
-      - name: Compile Check (Cross-Compile from Linux)
-        run: zig build-exe src/main.zig -Dtarget=x86_64-windows -fno-emit-bin
-        if: runner.os != 'Windows'
 
   build:
     strategy:
@@ -72,16 +51,13 @@ jobs:
           $url = "https://ziglang.org/download/${{ env.ZIG_VERSION }}/zig-windows-x86_64-${{ env.ZIG_VERSION }}.zip"
           $zip = "$env:RUNNER_TEMP\zig.zip"
           Write-Output "Downloading Zig ${{ env.ZIG_VERSION }}..."
-          for ($i=0; $i -lt 3; $i++) {
-            curl.exe -fSL -o "$zip" "$url" 2>$null
-            if ($LASTEXITCODE -eq 0) { break }
-            Write-Output "Retry $($i+1)..."
-            Start-Sleep -Seconds 3
-          }
-          if (-not (Test-Path $zip)) { throw "Failed to download Zig" }
+          $wc = New-Object System.Net.WebClient
+          $wc.DownloadFile($url, $zip)
+          Write-Output "Downloaded, extracting..."
           Expand-Archive -Path $zip -DestinationPath "$env:RUNNER_TEMP"
           $zigDir = Get-ChildItem "$env:RUNNER_TEMP\zig-windows-x86_64-*" | Select-Object -First 1
           Add-Content -Path $env:GITHUB_PATH -Value $zigDir.FullName
+          Write-Output "Zig path: $zigDir"
 
       - name: Build (${{ matrix.build-mode }})
         run: zig build -Dtarget=x86_64-windows -Doptimize=${{ matrix.build-mode }}
