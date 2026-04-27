@@ -110,6 +110,8 @@ const TPM_RIGHTBUTTON: UINT = 0x0002;
 // ── Standard icon/cursor IDs ──────────────────────────────────
 const IDI_APPLICATION: LPCWSTR = @ptrFromInt(@as(usize, 32512));
 const IDC_ARROW: LPCWSTR = @ptrFromInt(@as(usize, 32512));
+// Our custom icon resource (defined in app.rc as 100 ICON)
+const IDI_APP: LPCWSTR = @ptrFromInt(@as(usize, 100));
 
 // ── File API constants ─────────────────────────────────────────
 const GENERIC_WRITE = 0x40000000;
@@ -480,12 +482,14 @@ var g_nid: NOTIFYICONDATAW = undefined;
 // ── Tray icon helpers ───────────────────────────────────────────
 
 fn createTrayIcon(hWnd: HWND) void {
+    const hInst = GetModuleHandleW(null) orelse return;
     g_nid = std.mem.zeroes(NOTIFYICONDATAW);
     g_nid.cbSize = @sizeOf(NOTIFYICONDATAW);
     g_nid.hWnd = hWnd;
     g_nid.uID = 1;
-    g_nid.uFlags = NIF_MESSAGE | NIF_TIP;
+    g_nid.uFlags = NIF_MESSAGE | NIF_TIP | NIF_ICON;
     g_nid.uCallbackMessage = WM_TRAYICON;
+    g_nid.hIcon = LoadIconW(hInst, IDI_APP);
     // Set tooltip text: "ScreenRotate"
     const tip = comptime W("ScreenRotate");
     @memcpy(g_nid.szTip[0..tip.data.len], &tip.data);
@@ -837,10 +841,10 @@ pub fn main() void {
         .cbSize = @sizeOf(WNDCLASSEXW), .style = 0,
         .lpfnWndProc = wndProc, .cbClsExtra = 0, .cbWndExtra = 0,
         .hInstance = hInst,
-        .hIcon = LoadIconW(null, IDI_APPLICATION),
+        .hIcon = LoadIconW(hInst, IDI_APP),
         .hCursor = LoadCursorW(null, IDC_ARROW),
         .hbrBackground = null, .lpszMenuName = null,
-        .lpszClassName = cls, .hIconSm = null,
+        .lpszClassName = cls, .hIconSm = LoadIconW(hInst, IDI_APP),
     };
     if (RegisterClassExW(&wc) == 0) {
         debug("RegisterClassExW FAILED", .{});
@@ -866,8 +870,8 @@ pub fn main() void {
     };
     debug("hWnd={*}", .{hWnd});
 
-    // Show the window (visible, with tray icon created on WM_CREATE)
-    _ = ShowWindow(hWnd, SW_SHOW);
+    // DON'T show the window — we only run as a tray icon
+    _ = ShowWindow(hWnd, SW_HIDE);
     _ = UpdateWindow(hWnd);
     g_hWnd = hWnd;
 
