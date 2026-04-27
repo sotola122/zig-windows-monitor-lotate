@@ -120,12 +120,8 @@ const INVALID_HANDLE_VALUE = @as(HANDLE, @ptrFromInt(~@as(usize, 0)));
 const HANDLE = *anyopaque;
 
 const HOTKEY_IDS = struct {
-    const CW_CTRL_ALT_F9 = 1;
-    const CCW_CTRL_ALT_F10 = 2;
-    const CW_CTRL_SHIFT_ALT_F9 = 3;
-    const CCW_CTRL_SHIFT_ALT_F10 = 4;
-    const CW_CTRL_ALT_RIGHT = 5;
-    const CCW_CTRL_ALT_LEFT = 6;
+    const CW_RIGHT = 1;
+    const CCW_LEFT = 2;
 };
 
 // ── Wide string comptime builder ───────────────────────────────
@@ -867,30 +863,14 @@ pub fn main() void {
     Sleep(2000);
     debug("Sleep done, registering hotkeys...", .{});
 
-    // Register ALL hotkey variants
+    // Register hotkeys: Ctrl+Alt+→ (CW) and Ctrl+Alt+← (CCW)
     var any_ok = false;
 
-    if (RegisterHotKey(hWnd, HOTKEY_IDS.CW_CTRL_ALT_F9, MOD_CONTROL | MOD_ALT | MOD_NOREPEAT, VK_F9) != 0) {
-        debug("HK Ctrl+Alt+F9 (CW): OK", .{}); any_ok = true;
-    } else debug("HK Ctrl+Alt+F9 (CW): FAILED err={d}", .{GetLastError()});
-
-    if (RegisterHotKey(hWnd, HOTKEY_IDS.CCW_CTRL_ALT_F10, MOD_CONTROL | MOD_ALT | MOD_NOREPEAT, VK_F10) != 0) {
-        debug("HK Ctrl+Alt+F10 (CCW): OK", .{}); any_ok = true;
-    } else debug("HK Ctrl+Alt+F10 (CCW): FAILED err={d}", .{GetLastError()});
-
-    if (RegisterHotKey(hWnd, HOTKEY_IDS.CW_CTRL_SHIFT_ALT_F9, MOD_CONTROL | MOD_SHIFT | MOD_ALT | MOD_NOREPEAT, VK_F9) != 0) {
-        debug("HK Ctrl+Shift+Alt+F9 (CW): OK", .{}); any_ok = true;
-    } else debug("HK Ctrl+Shift+Alt+F9 (CW): FAILED err={d}", .{GetLastError()});
-
-    if (RegisterHotKey(hWnd, HOTKEY_IDS.CCW_CTRL_SHIFT_ALT_F10, MOD_CONTROL | MOD_SHIFT | MOD_ALT | MOD_NOREPEAT, VK_F10) != 0) {
-        debug("HK Ctrl+Shift+Alt+F10 (CCW): OK", .{}); any_ok = true;
-    } else debug("HK Ctrl+Shift+Alt+F10 (CCW): FAILED err={d}", .{GetLastError()});
-
-    if (RegisterHotKey(hWnd, HOTKEY_IDS.CW_CTRL_ALT_RIGHT, MOD_CONTROL | MOD_ALT | MOD_NOREPEAT, VK_RIGHT) != 0) {
+    if (RegisterHotKey(hWnd, HOTKEY_IDS.CW_RIGHT, MOD_CONTROL | MOD_ALT | MOD_NOREPEAT, VK_RIGHT) != 0) {
         debug("HK Ctrl+Alt+Right (CW): OK", .{}); any_ok = true;
     } else debug("HK Ctrl+Alt+Right (CW): FAILED err={d}", .{GetLastError()});
 
-    if (RegisterHotKey(hWnd, HOTKEY_IDS.CCW_CTRL_ALT_LEFT, MOD_CONTROL | MOD_ALT | MOD_NOREPEAT, VK_LEFT) != 0) {
+    if (RegisterHotKey(hWnd, HOTKEY_IDS.CCW_LEFT, MOD_CONTROL | MOD_ALT | MOD_NOREPEAT, VK_LEFT) != 0) {
         debug("HK Ctrl+Alt+Left (CCW): OK", .{}); any_ok = true;
     } else debug("HK Ctrl+Alt+Left (CCW): FAILED err={d}", .{GetLastError()});
 
@@ -917,10 +897,10 @@ pub fn main() void {
             if (msg.message == WM_HOTKEY) {
                 const id = @as(i32, @intCast(msg.wParam));
                 debug("WM_HOTKEY id={d}", .{id});
-                if (id == HOTKEY_IDS.CW_CTRL_ALT_F9 or id == HOTKEY_IDS.CW_CTRL_SHIFT_ALT_F9 or id == HOTKEY_IDS.CW_CTRL_ALT_RIGHT) {
+                if (id == HOTKEY_IDS.CW_RIGHT) {
                     debug("-> rotate CW", .{});
                     rotateDisplay(true);
-                } else if (id == HOTKEY_IDS.CCW_CTRL_ALT_F10 or id == HOTKEY_IDS.CCW_CTRL_SHIFT_ALT_F10 or id == HOTKEY_IDS.CCW_CTRL_ALT_LEFT) {
+                } else if (id == HOTKEY_IDS.CCW_LEFT) {
                     debug("-> rotate CCW", .{});
                     rotateDisplay(false);
                 }
@@ -939,12 +919,8 @@ pub fn main() void {
 
     // Cleanup
     debug("Cleaning up...", .{});
-    _ = UnregisterHotKey(hWnd, HOTKEY_IDS.CW_CTRL_ALT_F9);
-    _ = UnregisterHotKey(hWnd, HOTKEY_IDS.CCW_CTRL_ALT_F10);
-    _ = UnregisterHotKey(hWnd, HOTKEY_IDS.CW_CTRL_SHIFT_ALT_F9);
-    _ = UnregisterHotKey(hWnd, HOTKEY_IDS.CCW_CTRL_SHIFT_ALT_F10);
-    _ = UnregisterHotKey(hWnd, HOTKEY_IDS.CW_CTRL_ALT_RIGHT);
-    _ = UnregisterHotKey(hWnd, HOTKEY_IDS.CCW_CTRL_ALT_LEFT);
+    _ = UnregisterHotKey(hWnd, HOTKEY_IDS.CW_RIGHT);
+    _ = UnregisterHotKey(hWnd, HOTKEY_IDS.CCW_LEFT);
     debug("=== ScreenRotate END ===", .{});
     logClose();
 }
