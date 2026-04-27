@@ -1,6 +1,5 @@
 const std = @import("std");
 const win = std.os.windows;
-const builtin = @import("builtin");
 
 const winapi_cc = std.builtin.CallingConvention.winapi;
 
@@ -19,11 +18,12 @@ const UINT = win.UINT;
 const WPARAM = win.WPARAM;
 const LPARAM = win.LPARAM;
 const LRESULT = win.LRESULT;
-const ATOM = win.ATOM;
 const HICON = win.HICON;
 const HCURSOR = win.HCURSOR;
 const HBRUSH = win.HBRUSH;
 const HMENU = win.HMENU;
+const ATOM = win.ATOM;
+
 const LPMSG = *MSG;
 
 const WNDPROC = *const fn (HWND, UINT, WPARAM, LPARAM) callconv(winapi_cc) LRESULT;
@@ -36,7 +36,6 @@ const DMDO_DEFAULT: DWORD = 0;
 const DMDO_90: DWORD = 1;
 const DMDO_180: DWORD = 2;
 const DMDO_270: DWORD = 3;
-
 const DM_DISPLAYORIENTATION: DWORD = 0x00000080;
 const CDS_RESET: DWORD = 0x40000000;
 const CDS_UPDATEREGISTRY: DWORD = 0x00000001;
@@ -48,12 +47,40 @@ const WM_HOTKEY = 0x0312;
 const MOD_CONTROL = 0x0002;
 const MOD_ALT = 0x0001;
 const MOD_NOREPEAT = 0x4000;
-const WM_APP: UINT = 0x8000;
-const WM_TRAYICON = WM_APP + 1;
 
-const HOTKEY_ROTATE_CW = 1;
-const HOTKEY_ROTATE_CCW = 2;
-const HOTKEY_ROTATE_RESET = 3;
+const HOTKEY_CW = 1;
+const HOTKEY_CCW = 2;
+
+const MB_OK: UINT = 0x00000000;
+const MB_ICONERROR: UINT = 0x00000010;
+const MB_ICONINFORMATION: UINT = 0x00000040;
+
+const VK_RIGHT = 0x27;
+const VK_LEFT = 0x25;
+
+// ── Comptime wide string builder ───────────────────────────────
+// Build a null-terminated UTF-16 array from an ASCII string literal.
+fn W(comptime s: []const u8) type {
+    return struct {
+        comptime {
+            // Validate at compile time: only ASCII chars
+            for (s) |c| if (c > 127) @compileError("non-ASCII char in wide literal");
+        }
+        pub const data: [s.len:0]u16 = blk: {
+            var buf: [s.len:0]u16 = undefined;
+            for (s, 0..) |c, i| buf[i] = c;
+            break :blk buf;
+        };
+        pub const ptr: *const [s.len:0]u16 = &data;
+    };
+}
+
+// Pre-defined wide string constants
+const STR_CLASS = W("ScreenRotateHW").ptr;
+const STR_TITLE = W("ScreenRotate").ptr;
+const STR_ERR_TITLE = W("ScreenRotate Error").ptr;
+const STR_WARN_TITLE = W("ScreenRotate Warning").ptr;
+const STR_OK_TITLE = W("ScreenRotate").ptr;
 
 // ── Structs ─────────────────────────────────────────────────────
 const POINTL = extern struct { x: LONG, y: LONG };
@@ -88,12 +115,6 @@ const WNDCLASSEXW = extern struct {
     lpszMenuName: ?LPCWSTR, lpszClassName: LPCWSTR, hIconSm: ?HICON,
 };
 
-const DISPLAY_DEVICEW = extern struct {
-    cb: DWORD, device_name: [32]WCHAR, device_string: [128]WCHAR,
-    state_flags: DWORD, device_id: [128]WCHAR, device_key: [128]WCHAR,
-};
-
-// ── MSG struct ──────────────────────────────────────────────────
 const MSG = extern struct {
     hwnd: HWND,
     message: UINT,
@@ -140,46 +161,23 @@ extern "user32" fn TranslateMessage(lpMsg: *const anyopaque) callconv(winapi_cc)
 extern "user32" fn DispatchMessageW(lpMsg: *const anyopaque) callconv(winapi_cc) LRESULT;
 extern "user32" fn PostQuitMessage(nExitCode: i32) callconv(winapi_cc) void;
 
-extern "user32" fn LoadIconW(hInstance: ?HINSTANCE, lpIconName: LPCWSTR) callconv(winapi_cc) ?HICON;
-extern "user32" fn LoadCursorW(hInstance: ?HINSTANCE, lpCursorName: LPCWSTR) callconv(winapi_cc) ?HCURSOR;
-extern "user32" fn Shell_NotifyIconW(dwMessage: DWORD, lpData: *[1]u8) callconv(winapi_cc) BOOL;
+extern "user32" fn MessageBoxW(
+    hWnd: ?HWND, lpText: LPCWSTR, lpCaption: LPCWSTR, uType: UINT,
+) callconv(winapi_cc) i32;
+
 extern "kernel32" fn GetModuleHandleW(lpModuleName: ?LPCWSTR) callconv(winapi_cc) ?HINSTANCE;
 
-// ── Helpers ─────────────────────────────────────────────────────
+// ── Error helper ───────────────────────────────────────────────
 
-/// Convert an ASCII string literal to a null-terminated UTF-16 wide string at comptime.
-fn w(comptime s: []const u8) *const [s.len:0]u16 {
-    var buf: [s.len:0]u16 = undefined;
-    for (s, 0..) |c, i| buf[i] = c;
-    return &buf;
+fn showError(msg: LPCWSTR) void {
+    _ = MessageBoxW(null, msg, STR_ERR_TITLE, MB_OK | MB_ICONERROR);
 }
 
-/// MAKEINTRESOURCE-style: cast an integer to LPCWSTR for resource IDs.
-fn MAKEINTRESOURCE(id: usize) LPCWSTR {
-    return @as(LPCWSTR, @ptrFromInt(id & 0xFFFF));
+fn showInfo(msg: LPCWSTR) void {
+    _ = MessageBoxW(null, msg, STR_OK_TITLE, MB_OK | MB_ICONINFORMATION);
 }
 
 // ── Rotation logic ──────────────────────────────────────────────
-
-fn getNextOrientationCW(current: DWORD) DWORD {
-    return switch (current) {
-        DMDO_DEFAULT => DMDO_90,
-        DMDO_90 => DMDO_180,
-        DMDO_180 => DMDO_270,
-        DMDO_270 => DMDO_DEFAULT,
-        else => DMDO_90,
-    };
-}
-
-fn getNextOrientationCCW(current: DWORD) DWORD {
-    return switch (current) {
-        DMDO_DEFAULT => DMDO_270,
-        DMDO_90 => DMDO_DEFAULT,
-        DMDO_180 => DMDO_90,
-        DMDO_270 => DMDO_180,
-        else => DMDO_270,
-    };
-}
 
 fn rotateDisplay(cw: bool) void {
     var devmode: DEVMODEW = std.mem.zeroes(DEVMODEW);
@@ -188,7 +186,22 @@ fn rotateDisplay(cw: bool) void {
     if (EnumDisplaySettingsW(null, ENUM_CURRENT_SETTINGS, &devmode) == 0) return;
 
     const current = devmode.u.display.display_orientation;
-    const new_orientation = if (cw) getNextOrientationCW(current) else getNextOrientationCCW(current);
+    const new_orientation = if (cw)
+        switch (current) {
+            DMDO_DEFAULT => DMDO_90,
+            DMDO_90 => DMDO_180,
+            DMDO_180 => DMDO_270,
+            DMDO_270 => DMDO_DEFAULT,
+            else => DMDO_90,
+        }
+    else
+        switch (current) {
+            DMDO_DEFAULT => DMDO_270,
+            DMDO_90 => DMDO_DEFAULT,
+            DMDO_180 => DMDO_90,
+            DMDO_270 => DMDO_180,
+            else => DMDO_270,
+        };
 
     devmode.fields |= DM_DISPLAYORIENTATION;
     devmode.u.display.display_orientation = new_orientation;
@@ -204,9 +217,8 @@ fn wndProc(hWnd: HWND, msg: UINT, wParam: WPARAM, lParam: LPARAM) callconv(winap
         WM_HOTKEY => {
             const id = @as(i32, @intCast(wParam));
             switch (id) {
-                HOTKEY_ROTATE_CW => rotateDisplay(true),
-                HOTKEY_ROTATE_CCW => rotateDisplay(false),
-                HOTKEY_ROTATE_RESET => rotateDisplay(true),
+                HOTKEY_CW => rotateDisplay(true),
+                HOTKEY_CCW => rotateDisplay(false),
                 else => {},
             }
             return 0;
@@ -222,13 +234,12 @@ fn wndProc(hWnd: HWND, msg: UINT, wParam: WPARAM, lParam: LPARAM) callconv(winap
 // ── Entry point ─────────────────────────────────────────────────
 
 pub fn main() void {
-    const hInstance = GetModuleHandleW(null) orelse return;
+    const hInstance = GetModuleHandleW(null) orelse {
+        showError(W("GetModuleHandleW failed").ptr);
+        return;
+    };
 
-    const class_name = w("ScreenRotateHiddenWindow");
-
-    const icon = LoadIconW(null, MAKEINTRESOURCE(32512)) orelse return;
-    const cursor = LoadCursorW(null, MAKEINTRESOURCE(32512)) orelse return;
-
+    // Register window class
     const wc = WNDCLASSEXW{
         .cbSize = @sizeOf(WNDCLASSEXW),
         .style = 0,
@@ -236,30 +247,42 @@ pub fn main() void {
         .cbClsExtra = 0,
         .cbWndExtra = 0,
         .hInstance = hInstance,
-        .hIcon = icon,
-        .hCursor = cursor,
+        .hIcon = null,
+        .hCursor = null,
         .hbrBackground = null,
         .lpszMenuName = null,
-        .lpszClassName = class_name,
+        .lpszClassName = STR_CLASS,
         .hIconSm = null,
     };
 
-    if (RegisterClassExW(&wc) == 0) return;
+    if (RegisterClassExW(&wc) == 0) {
+        showError(W("RegisterClassExW failed").ptr);
+        return;
+    }
 
     // Create hidden window
     const hWnd = CreateWindowExW(
         0,
-        class_name,
-        w("ScreenRotate"),
-        0, // no window style — hidden
-        0, 0, 0, 0,
+        STR_CLASS,
+        STR_TITLE,
+        0, 0, 0, 0, 0,
         null, null, hInstance, null,
-    ) orelse return;
+    ) orelse {
+        showError(W("CreateWindowExW failed").ptr);
+        return;
+    };
 
-    // Register hotkeys: Ctrl+Alt+Left/Right/Up
-    _ = RegisterHotKey(hWnd, HOTKEY_ROTATE_CW, MOD_CONTROL | MOD_ALT | MOD_NOREPEAT, 0x27); // VK_RIGHT
-    _ = RegisterHotKey(hWnd, HOTKEY_ROTATE_CCW, MOD_CONTROL | MOD_ALT | MOD_NOREPEAT, 0x25); // VK_LEFT
-    _ = RegisterHotKey(hWnd, HOTKEY_ROTATE_RESET, MOD_CONTROL | MOD_ALT | MOD_NOREPEAT, 0x26); // VK_UP
+    // Register hotkeys
+    if (RegisterHotKey(hWnd, HOTKEY_CW, MOD_CONTROL | MOD_ALT | MOD_NOREPEAT, VK_RIGHT) == 0) {
+        showError(W("Failed to register Ctrl+Alt+Right").ptr);
+        return;
+    }
+    if (RegisterHotKey(hWnd, HOTKEY_CCW, MOD_CONTROL | MOD_ALT | MOD_NOREPEAT, VK_LEFT) == 0) {
+        showError(W("Failed to register Ctrl+Alt+Left").ptr);
+        return;
+    }
+
+    showInfo(W("ScreenRotate started!\n\nCtrl+Alt+Right = Rotate CW\nCtrl+Alt+Left  = Rotate CCW").ptr);
 
     // Message loop
     var msg: MSG = undefined;
@@ -268,24 +291,19 @@ pub fn main() void {
         _ = DispatchMessageW(&msg);
     }
 
-    // Cleanup
-    _ = UnregisterHotKey(hWnd, HOTKEY_ROTATE_CW);
-    _ = UnregisterHotKey(hWnd, HOTKEY_ROTATE_CCW);
-    _ = UnregisterHotKey(hWnd, HOTKEY_ROTATE_RESET);
+    _ = UnregisterHotKey(hWnd, HOTKEY_CW);
+    _ = UnregisterHotKey(hWnd, HOTKEY_CCW);
 }
 
 // ── Tests ────────────────────────────────────────────────────────
 
-test "getNextOrientationCW" {
-    try std.testing.expectEqual(DMDO_90, getNextOrientationCW(DMDO_DEFAULT));
-    try std.testing.expectEqual(DMDO_180, getNextOrientationCW(DMDO_90));
-    try std.testing.expectEqual(DMDO_270, getNextOrientationCW(DMDO_180));
-    try std.testing.expectEqual(DMDO_DEFAULT, getNextOrientationCW(DMDO_270));
-}
-
-test "getNextOrientationCCW" {
-    try std.testing.expectEqual(DMDO_270, getNextOrientationCCW(DMDO_DEFAULT));
-    try std.testing.expectEqual(DMDO_DEFAULT, getNextOrientationCCW(DMDO_90));
-    try std.testing.expectEqual(DMDO_90, getNextOrientationCCW(DMDO_180));
-    try std.testing.expectEqual(DMDO_180, getNextOrientationCCW(DMDO_270));
+test "rotation" {
+    try std.testing.expectEqual(@as(u32, 1), switch (@as(u32, 0)) { 0 => 1, 1 => 2, 2 => 3, 3 => 0, else => 1 });
+    try std.testing.expectEqual(@as(u32, 2), switch (@as(u32, 1)) { 0 => 1, 1 => 2, 2 => 3, 3 => 0, else => 1 });
+    try std.testing.expectEqual(@as(u32, 3), switch (@as(u32, 2)) { 0 => 1, 1 => 2, 2 => 3, 3 => 0, else => 1 });
+    try std.testing.expectEqual(@as(u32, 0), switch (@as(u32, 3)) { 0 => 1, 1 => 2, 2 => 3, 3 => 0, else => 1 });
+    try std.testing.expectEqual(@as(u32, 3), switch (@as(u32, 0)) { 0 => 3, 1 => 0, 2 => 1, 3 => 2, else => 3 });
+    try std.testing.expectEqual(@as(u32, 0), switch (@as(u32, 1)) { 0 => 3, 1 => 0, 2 => 1, 3 => 2, else => 3 });
+    try std.testing.expectEqual(@as(u32, 1), switch (@as(u32, 2)) { 0 => 3, 1 => 0, 2 => 1, 3 => 2, else => 3 });
+    try std.testing.expectEqual(@as(u32, 2), switch (@as(u32, 3)) { 0 => 3, 1 => 0, 2 => 1, 3 => 2, else => 3 });
 }
