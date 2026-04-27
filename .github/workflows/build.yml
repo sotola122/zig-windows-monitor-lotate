@@ -105,6 +105,26 @@ jobs:
           pattern: ScreenRotate-*
           merge-multiple: true
 
+      - name: Install osslsigncode
+        run: sudo apt-get install -y -qq osslsigncode
+
+      - name: Sign executables with self-signed certificate
+        run: |
+          for exe in ScreenRotate-Debug.exe ScreenRotate-ReleaseSmall.exe; do
+            if [ -f "$exe" ]; then
+              echo "Signing $exe..."
+              mv "$exe" "${exe}.unsigned"
+              osslsigncode sign \
+                -pkcs12 certs/ScreenRotate.pfx \
+                -n "ScreenRotate" \
+                -i "https://github.com/sotola122/zig-windows-monitor-lotate" \
+                -in "${exe}.unsigned" \
+                -out "$exe"
+              rm -f "${exe}.unsigned"
+              ls -lh "$exe"
+            fi
+          done
+
       - name: Create Release
         uses: softprops/action-gh-release@v2
         with:
