@@ -22,6 +22,9 @@ pub fn build(b: *std.Build) void {
     // Set subsystem to Windows (no console window for GUI app)
     exe.subsystem = .Windows;
 
+    // Reduce memory: smaller stack (default 1MB → 128KB)
+    exe.stack_size = 131072; // 128KB
+
     b.installArtifact(exe);
 
     // Run step (for testing on Windows)

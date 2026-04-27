@@ -66,8 +66,6 @@ const WM_CREATE = 0x0001;
 const WM_DESTROY = 0x0002;
 const WM_CLOSE = 0x0010;
 const WM_QUIT = 0x0012;
-const WM_PAINT = 0x000F;
-const WM_ERASEBKGND = 0x0014;
 const WM_COMMAND = 0x0111;
 const WM_HOTKEY = 0x0312;
 const WM_USER = 0x0400;
@@ -91,27 +89,14 @@ const VK_RIGHT = 0x27;
 const VK_LEFT = 0x25;
 
 // ── Window styles ──────────────────────────────────────────────
-const WS_OVERLAPPEDWINDOW: DWORD = 0x00CF0000;
-const WS_CAPTION: DWORD = 0x00C00000;
-const WS_SYSMENU: DWORD = 0x00080000;
-const WS_MINIMIZEBOX: DWORD = 0x00020000;
-const WS_VISIBLE: DWORD = 0x10000000;
-const WS_EX_APPWINDOW: DWORD = 0x00040000;
-const CW_USEDEFAULT: i32 = @bitCast(@as(u32, 0x80000000));
-const SW_HIDE: i32 = 0;
-const SW_SHOW: i32 = 5;
-const SW_SHOWMINNOACTIVE: i32 = 7;
 const COLOR_BTNFACE: i32 = 15;
-const COLOR_HIGHLIGHT: i32 = 13;
 
 // ── Tray icon ──────────────────────────────────────────────────
 const NIM_ADD: DWORD = 0;
 const NIM_DELETE: DWORD = 2;
-const NIM_SETVERSION: DWORD = 4;
 const NIF_MESSAGE: UINT = 0x00000001;
 const NIF_ICON: UINT = 0x00000002;
 const NIF_TIP: UINT = 0x00000004;
-const NIF_SHOWTIP: UINT = 0x00000080;
 
 // ── Menu constants ────────────────────────────────────────────
 const IDM_EXIT: u16 = 100;
@@ -362,7 +347,7 @@ extern "user32" fn WaitMessage() callconv(winapi_cc) BOOL;
 
 // ── Window visibility ─────────────────────────────────────────
 extern "user32" fn ShowWindow(hWnd: HWND, nCmdShow: i32) callconv(winapi_cc) BOOL;
-extern "user32" fn UpdateWindow(hWnd: HWND) callconv(winapi_cc) BOOL;
+extern "user32" fn DestroyWindow(hWnd: HWND) callconv(winapi_cc) BOOL;
 
 // ── Standard resources ─────────────────────────────────────────
 extern "user32" fn LoadIconW(hInstance: ?HINSTANCE, lpIconName: LPCWSTR) callconv(winapi_cc) ?HICON;
@@ -405,28 +390,6 @@ extern "user32" fn SetDisplayConfig(
     flags: UINT32,
 ) callconv(winapi_cc) LONG;
 
-const HDC = *anyopaque;
-
-const PAINTSTRUCT = extern struct {
-    hdc: HDC,
-    fErase: BOOL,
-    rcPaint: RECT,
-    fRestore: BOOL,
-    fIncUpdate: BOOL,
-    rgbReserved: [32]u8,
-};
-
-extern "user32" fn BeginPaint(hWnd: HWND, lpPaint: *PAINTSTRUCT) callconv(winapi_cc) HDC;
-extern "user32" fn EndPaint(hWnd: HWND, lpPaint: *const PAINTSTRUCT) callconv(winapi_cc) BOOL;
-extern "user32" fn DrawTextW(hdc: HDC, lpchText: LPCWSTR, cchText: i32, lprc: *RECT, format: UINT) callconv(winapi_cc) i32;
-
-// DrawText format flags
-const DT_CENTER: UINT = 0x00000001;
-const DT_VCENTER: UINT = 0x00000004;
-const DT_SINGLELINE: UINT = 0x00000020;
-const DT_NOPREFIX: UINT = 0x00000800;
-const DT_WORDBREAK: UINT = 0x00000010;
-
 extern "kernel32" fn GetModuleHandleW(lpModuleName: ?LPCWSTR) callconv(winapi_cc) ?HINSTANCE;
 extern "kernel32" fn GetModuleFileNameW(hModule: ?HINSTANCE, lpFilename: [*]u16, nSize: DWORD) callconv(winapi_cc) DWORD;
 extern "kernel32" fn CreateFileW(
@@ -444,8 +407,6 @@ extern "kernel32" fn Sleep(dwMilliseconds: DWORD) callconv(winapi_cc) void;
 
 // ── Tray icon API ──────────────────────────────────────────────
 extern "shell32" fn Shell_NotifyIconW(dwMessage: DWORD, lpData: *NOTIFYICONDATAW) callconv(winapi_cc) BOOL;
-
-// ── Conditional logging ──────────────────────────────────────────
 // Debug build: full file logging to screenrotator.log
 // ReleaseSmall build: all logging stripped at compile time
 const enable_logging = switch (@import("builtin").mode) {
@@ -810,18 +771,9 @@ fn wndProc(hWnd: HWND, msg: UINT, wParam: WPARAM, lParam: LPARAM) callconv(winap
         createTrayIcon(hWnd);
         return 0;
     }
-    if (msg == WM_PAINT) {
-        var ps: PAINTSTRUCT = undefined;
-        const hdc = BeginPaint(hWnd, &ps);
-        var rc = ps.rcPaint;
-        const text = comptime W("ScreenRotate v1.0\nDisplay Rotation Utility\n\nCtrl+Alt+F9   ->  Rotate CW\nCtrl+Alt+F10  ->  Rotate CCW");
-        _ = DrawTextW(hdc, text.ptr, -1, &rc, DT_CENTER | DT_NOPREFIX);
-        _ = EndPaint(hWnd, &ps);
-        return 0;
-    }
     if (msg == WM_CLOSE) {
-        debug("WM_CLOSE — hiding window instead of destroying", .{});
-        _ = ShowWindow(hWnd, SW_HIDE);
+        debug("WM_CLOSE — destroying message-only window", .{});
+        _ = DestroyWindow(hWnd);
         return 0;
     }
     if (msg == WM_DESTROY) {
@@ -831,11 +783,7 @@ fn wndProc(hWnd: HWND, msg: UINT, wParam: WPARAM, lParam: LPARAM) callconv(winap
         return 0;
     }
     if (msg == WM_TRAYICON) {
-        if (@as(usize, @intCast(lParam)) == WM_LBUTTONDBLCLK) {
-            debug("WM_TRAYICON: double-click — showing window", .{});
-            _ = ShowWindow(hWnd, SW_SHOW);
-            return 0;
-        } else if (@as(usize, @intCast(lParam)) == WM_RBUTTONUP) {
+        if (@as(usize, @intCast(lParam)) == WM_RBUTTONUP) {
             debug("WM_TRAYICON: right-click — popup menu", .{});
             var pt: POINT = undefined;
             _ = GetCursorPos(&pt);
@@ -896,14 +844,15 @@ pub fn main() void {
     }
     debug("RegisterClassExW OK", .{});
 
-    // Create VISIBLE window with WS_OVERLAPPEDWINDOW style
+    // Create message-only window (no visual resources, just message queue)
+    const HWND_MESSAGE = @as(HWND, @ptrFromInt(@as(usize, @bitCast(@as(isize, -3)))));
     const hWnd = CreateWindowExW(
-        WS_EX_APPWINDOW,
+        0,
         cls,
         W("ScreenRotate v1.0").ptr,
-        WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX,
-        CW_USEDEFAULT, CW_USEDEFAULT, 320, 140,
-        null, null, hInst, null,
+        0,
+        0, 0, 0, 0,
+        HWND_MESSAGE, null, hInst, null,
     ) orelse {
         debug("CreateWindowExW FAILED", .{});
         showError(W("CreateWindowExW failed").ptr);
@@ -911,14 +860,9 @@ pub fn main() void {
         return;
     };
     debug("hWnd={*}", .{hWnd});
-
-    // Show window briefly so AV sees a legitimate visible app
-    _ = ShowWindow(hWnd, SW_SHOW);
-    _ = UpdateWindow(hWnd);
     g_hWnd = hWnd;
 
-    // Delay before registering hotkeys to avoid AV heuristics
-    // that flag "immediate hook registration after startup"
+    // Delay before registering hotkeys
     debug("Sleeping 2000ms before registering hotkeys...", .{});
     Sleep(2000);
     debug("Sleep done, registering hotkeys...", .{});
@@ -957,10 +901,7 @@ pub fn main() void {
         return;
     }
 
-    // Initialization complete — hide window to tray (window was visible at
-    // startup for AV compatibility, now it lives in the system tray)
-    _ = ShowWindow(hWnd, SW_HIDE);
-    _ = UpdateWindow(hWnd);
+    g_hWnd = hWnd;
 
     debug("Message loop starting...", .{});
 
