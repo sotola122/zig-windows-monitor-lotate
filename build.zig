@@ -11,10 +11,9 @@ pub fn build(b: *std.Build) void {
         .optimize = optimize,
     });
 
-    // Link Win32 libraries
+    // Link Win32 libraries (only what we actually use)
     exe.linkSystemLibrary("user32");
-    exe.linkSystemLibrary("gdi32");
-    exe.linkSystemLibrary("shell32");
+    _ = exe.linkSystemLibrary("kernel32");
 
     // Add VERSIONINFO resource (helps with antivirus false positives)
     exe.addWin32ResourceFile(.{ .file = b.path("resources/app.rc") });
