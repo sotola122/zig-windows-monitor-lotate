@@ -1,15 +1,9 @@
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/sotola122/zig-windows-monitor-lotate/main/resources/icon.png">
-  <img alt="ScreenRotate" src="https://raw.githubusercontent.com/sotola122/zig-windows-monitor-lotate/main/resources/icon.png" width="64" align="right">
-</picture>
-
 # ScreenRotate ⌨️
 
 > Windows ディスプレイ回転ユーティリティ — システムトレイ常駐、ホットキー操作
 
 [![CI](https://github.com/sotola122/zig-windows-monitor-lotate/actions/workflows/build.yml/badge.svg)](https://github.com/sotola122/zig-windows-monitor-lotate/actions/workflows/build.yml)
 [![Release](https://img.shields.io/github/v/release/sotola122/zig-windows-monitor-lotate)](https://github.com/sotola122/zig-windows-monitor-lotate/releases/latest)
-[![License](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 ![Platform](https://img.shields.io/badge/platform-Windows%2011%20%7C%2010-blue)
 ![Size](https://img.shields.io/badge/size-17KB-brightgreen)
 
