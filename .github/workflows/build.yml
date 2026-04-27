@@ -49,6 +49,8 @@ jobs:
         shell: pwsh
         run: |
           if (-not (Test-Path "zig-out\bin\ScreenRotate.exe")) {
+            # Also check for .exe in zig-out/bin/
+            Get-ChildItem -Recurse -Filter "ScreenRotate.exe" | ForEach-Object { Write-Output "Found: $($_.FullName)" }
             Write-Error "ScreenRotate.exe not found"
             exit 1
           }
@@ -58,14 +60,16 @@ jobs:
       - name: Verify Subsystem (GUI)
         shell: pwsh
         run: |
-          # Check the PE subsystem field: offset 0x5C (DOS header + 0x3C -> PE offset + 0x14 -> subsystem)
           $stream = [System.IO.File]::OpenRead("zig-out\bin\ScreenRotate.exe")
           $reader = [System.IO.BinaryReader]::new($stream)
           try {
-            $peOffset = $reader.ReadInt32() + 0x14  # at 0x3C in DOS header
-            $stream.Seek($peOffset, [System.IO.SeekOrigin]::Begin) | Out-Null
+            # PE offset (e_lfanew) is at 0x3C in DOS header
+            $stream.Seek(0x3C, [System.IO.SeekOrigin]::Begin) | Out-Null
+            $peOffset = $reader.ReadInt32()
+            # Subsystem is at PE offset + 0x14 (after PE signature + COFF header)
+            $stream.Seek($peOffset + 0x14, [System.IO.SeekOrigin]::Begin) | Out-Null
             $subsystem = $reader.ReadUInt16()
-            # 2 = GUI (WINDOWS_GUI), 3 = console
+            # 2 = WINDOWS_GUI, 3 = WINDOWS_CONSOLE
             if ($subsystem -eq 2) {
               Write-Output "✓ Subsystem: Windows GUI (correct)"
             } else {
