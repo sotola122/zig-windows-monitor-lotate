@@ -29,7 +29,13 @@ jobs:
           $url = "https://ziglang.org/download/${{ env.ZIG_VERSION }}/zig-windows-x86_64-${{ env.ZIG_VERSION }}.zip"
           $zip = "$env:RUNNER_TEMP\zig.zip"
           Write-Output "Downloading Zig ${{ env.ZIG_VERSION }}..."
-          Invoke-WebRequest -Uri $url -OutFile $zip
+          for ($i=0; $i -lt 3; $i++) {
+            curl.exe -fSL -o "$zip" "$url" 2>$null
+            if ($LASTEXITCODE -eq 0) { break }
+            Write-Output "Retry $($i+1)..."
+            Start-Sleep -Seconds 3
+          }
+          if (-not (Test-Path $zip)) { throw "Failed to download Zig" }
           Expand-Archive -Path $zip -DestinationPath "$env:RUNNER_TEMP"
           $zigDir = Get-ChildItem "$env:RUNNER_TEMP\zig-windows-x86_64-*" | Select-Object -First 1
           Add-Content -Path $env:GITHUB_PATH -Value $zigDir.FullName
@@ -66,7 +72,13 @@ jobs:
           $url = "https://ziglang.org/download/${{ env.ZIG_VERSION }}/zig-windows-x86_64-${{ env.ZIG_VERSION }}.zip"
           $zip = "$env:RUNNER_TEMP\zig.zip"
           Write-Output "Downloading Zig ${{ env.ZIG_VERSION }}..."
-          Invoke-WebRequest -Uri $url -OutFile $zip
+          for ($i=0; $i -lt 3; $i++) {
+            curl.exe -fSL -o "$zip" "$url" 2>$null
+            if ($LASTEXITCODE -eq 0) { break }
+            Write-Output "Retry $($i+1)..."
+            Start-Sleep -Seconds 3
+          }
+          if (-not (Test-Path $zip)) { throw "Failed to download Zig" }
           Expand-Archive -Path $zip -DestinationPath "$env:RUNNER_TEMP"
           $zigDir = Get-ChildItem "$env:RUNNER_TEMP\zig-windows-x86_64-*" | Select-Object -First 1
           Add-Content -Path $env:GITHUB_PATH -Value $zigDir.FullName

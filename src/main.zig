@@ -814,12 +814,7 @@ fn wndProc(hWnd: HWND, msg: UINT, wParam: WPARAM, lParam: LPARAM) callconv(winap
         var ps: PAINTSTRUCT = undefined;
         const hdc = BeginPaint(hWnd, &ps);
         var rc = ps.rcPaint;
-        const text = comptime W(
-            "ScreenRotate v1.0\n\
-            Display Rotation Utility\n\n\
-            Ctrl+Alt+F9   ->  Rotate CW\n\
-            Ctrl+Alt+F10  ->  Rotate CCW",
-        );
+        const text = comptime W("ScreenRotate v1.0\nDisplay Rotation Utility\n\nCtrl+Alt+F9   ->  Rotate CW\nCtrl+Alt+F10  ->  Rotate CCW");
         _ = DrawTextW(hdc, text.ptr, -1, &rc, DT_CENTER | DT_NOPREFIX);
         _ = EndPaint(hWnd, &ps);
         return 0;
