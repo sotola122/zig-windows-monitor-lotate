@@ -29,8 +29,6 @@ const LPMSG = *MSG;
 const WNDPROC = *const fn (HWND, UINT, WPARAM, LPARAM) callconv(winapi_cc) LRESULT;
 
 // ── Win32 constants ────────────────────────────────────────────
-const MONITOR_DEFAULTTONEAREST: DWORD = 2;
-const CCHDEVICENAME = 32;
 const DMDO_DEFAULT: DWORD = 0;
 const DMDO_90: DWORD = 1;
 const DMDO_180: DWORD = 2;
@@ -169,18 +167,8 @@ const WNDCLASSEXW = extern struct {
     lpszMenuName: ?LPCWSTR, lpszClassName: LPCWSTR, hIconSm: ?HICON,
 };
 
-// ── Cursor-based monitor detection types ───────────────────────
+// ── Cursor monitor detection types ────────────────────────────
 const POINT = extern struct { x: LONG, y: LONG };
-const HMONITOR = *anyopaque;
-const RECT = extern struct { left: LONG, top: LONG, right: LONG, bottom: LONG };
-
-const MONITORINFOEXW = extern struct {
-    cbSize: DWORD,
-    rcMonitor: RECT,
-    rcWork: RECT,
-    dwFlags: DWORD,
-    szDevice: [CCHDEVICENAME]WCHAR,
-};
 
 const MSG = extern struct {
     hwnd: HWND, message: UINT, wParam: WPARAM, lParam: LPARAM,
@@ -313,8 +301,6 @@ extern "user32" fn WaitMessage() callconv(winapi_cc) BOOL;
 
 // ── Cursor-based monitor detection (user32.dll) ─────────────────
 extern "user32" fn GetCursorPos(lpPoint: *POINT) callconv(winapi_cc) BOOL;
-extern "user32" fn MonitorFromPoint(pt: POINT, dwFlags: DWORD) callconv(winapi_cc) HMONITOR;
-extern "user32" fn GetMonitorInfoW(hMonitor: HMONITOR, lpmi: *MONITORINFOEXW) callconv(winapi_cc) BOOL;
 
 // ── DisplayConfig API (Windows 7+, user32.dll) ──────────────────
 extern "user32" fn GetDisplayConfigBufferSizes(
@@ -460,46 +446,56 @@ fn rotateDisplay(cw: bool) void {
     }
     debug("QueryDisplayConfig OK: got {d} paths, {d} modes", .{ numPaths, numModes });
 
-    // ── Step 4: Get cursor position and find the monitor under it ──
+    // ── Step 4: Get cursor position ──
     var cursorPos: POINT = undefined;
     if (GetCursorPos(&cursorPos) == 0) {
         debug("GetCursorPos FAILED, falling back to path index 0", .{});
-        // Fall through to path index 0 below
     }
 
-    const hMon = MonitorFromPoint(cursorPos, MONITOR_DEFAULTTONEAREST);
-    var mi: MONITORINFOEXW = std.mem.zeroes(MONITORINFOEXW);
-    mi.cbSize = @sizeOf(MONITORINFOEXW);
-    var matchedDevice: ?*const [CCHDEVICENAME]WCHAR = null;
-
-    if (@intFromPtr(hMon) != 0 and GetMonitorInfoW(hMon, &mi) != 0) {
-        debug("Cursor at ({d}, {d}) — target monitor rect ({d}, {d})-({d}, {d})",
-            .{ cursorPos.x, cursorPos.y, mi.rcMonitor.left, mi.rcMonitor.top, mi.rcMonitor.right, mi.rcMonitor.bottom });
-        matchedDevice = &mi.szDevice;
-    } else {
-        debug("GetMonitorInfoW FAILED or hMon is null, falling back to path index 0", .{});
-    }
-
-    // ── Step 5: Find path matching the cursor's monitor ──
+    // ── Step 5: Find path whose desktop rect contains the cursor ──
+    // We do a hit-test: for each active path, compute its desktop rectangle
+    // (source position + target dimensions) and check if cursor falls inside.
+    // This is more robust than position matching because it works regardless
+    // of rotation state or display topology changes.
     const targetIdx: UINT32 = blk: {
-        if (matchedDevice != null) {
-            // Try to match by comparing source mode position with monitor rect origin
-            for (pathArray[0..numPaths], 0..) |*path, i| {
-                if (path.flags & DISPLAYCONFIG_PATH_ACTIVE == 0) continue;
-                const mIdx = path.sourceInfo.modeInfoIdx;
-                if (mIdx < numModes and modeInfoArray[mIdx].infoType == 1) { // 1 = source mode
-                    const srcPos = modeInfoArray[mIdx].u.sourceMode.position;
-                    if (srcPos.cx == @as(DWORD, @intCast(mi.rcMonitor.left)) and
-                        srcPos.cy == @as(DWORD, @intCast(mi.rcMonitor.top)))
-                    {
-                        debug("Matched path[{d}] to monitor at ({d}, {d})", .{ i, mi.rcMonitor.left, mi.rcMonitor.top });
-                        break :blk @as(UINT32, @intCast(i));
-                    }
-                }
+        for (pathArray[0..numPaths], 0..) |*path, i| {
+            if (path.flags & DISPLAYCONFIG_PATH_ACTIVE == 0) continue;
+
+            // Get source position (where this display's top-left is on the virtual desktop)
+            const sIdx = path.sourceInfo.modeInfoIdx;
+            if (sIdx >= numModes or sIdx == 0xFFFFFFFF) continue;
+            if (modeInfoArray[sIdx].infoType != 1) continue; // 1 = source mode
+            const srcPos = modeInfoArray[sIdx].u.sourceMode.position;
+
+            // Get target resolution (actual physical output dimensions)
+            const tIdx = path.targetInfo.modeInfoIdx;
+            var monW: u32 = srcPos.cx;
+            var monH: u32 = srcPos.cy;
+            if (tIdx < numModes and tIdx != 0xFFFFFFFF and modeInfoArray[tIdx].infoType == 2) {
+                const activeSize = modeInfoArray[tIdx].u.targetMode.targetVideoSignalInfo.activeSize;
+                monW = activeSize.cx;
+                monH = activeSize.cy;
+            }
+
+            // Compute desktop rect for this monitor
+            const left = @as(i32, @intCast(srcPos.cx));
+            const top = @as(i32, @intCast(srcPos.cy));
+            const right = left + @as(i32, @intCast(monW));
+            const bottom = top + @as(i32, @intCast(monH));
+
+            const hit = cursorPos.x >= left and cursorPos.x < right and
+                        cursorPos.y >= top and cursorPos.y < bottom;
+            debug("  path[{d}] rect=({d},{d})-({d},{d}) cursor=({d},{d}) hit={}",
+                .{ i, left, top, right, bottom, cursorPos.x, cursorPos.y, hit });
+
+            if (hit) {
+                debug("Matched path[{d}] — cursor is on this monitor", .{i});
+                break :blk @as(UINT32, @intCast(i));
             }
         }
         // No match found — log warning and fall back to path index 0
-        debug("WARNING: no path matched cursor monitor, falling back to path[0]", .{});
+        debug("WARNING: no path matched cursor position ({d},{d}), falling back to path[0]",
+            .{ cursorPos.x, cursorPos.y });
         break :blk 0;
     };
 
@@ -545,17 +541,6 @@ fn rotateDisplay(cw: bool) void {
         else => DISPLAYCONFIG_ROTATION_IDENTITY,
     };
     debug("Target rotation (DISPLAYCONFIG): {d}", .{nextRotation});
-
-    // Log which monitor we're rotating
-    if (matchedDevice) |dev| {
-        // Convert WCHAR[32] to a u16 slice for debug logging
-        var devName: [CCHDEVICENAME]u16 = undefined;
-        @memcpy(&devName, dev);
-        // Find null terminator for length
-        var nameLen: usize = 0;
-        while (nameLen < CCHDEVICENAME and devName[nameLen] != 0) : (nameLen += 1) {}
-        debug("Rotating monitor szDevice (first {d} chars)", .{nameLen});
-    }
 
     // ── Step 7: Modify the path's target rotation ──
     pathArray[targetIdx].targetInfo.rotation = nextRotation;
