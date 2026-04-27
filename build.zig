@@ -16,6 +16,9 @@ pub fn build(b: *std.Build) void {
     exe.linkSystemLibrary("gdi32");
     exe.linkSystemLibrary("shell32");
 
+    // Add VERSIONINFO resource (helps with antivirus false positives)
+    exe.addWin32ResourceFile(.{ .file = b.path("resources/app.rc") });
+
     // Set subsystem to Windows (no console window for GUI app)
     exe.subsystem = .Windows;
 
@@ -35,6 +38,7 @@ pub fn build(b: *std.Build) void {
         .target = target,
         .optimize = optimize,
     });
+    exe_unit_tests.addWin32ResourceFile(.{ .file = b.path("resources/app.rc") });
     const run_exe_unit_tests = b.addRunArtifact(exe_unit_tests);
     const test_step = b.step("test", "Run unit tests");
     test_step.dependOn(&run_exe_unit_tests.step);
