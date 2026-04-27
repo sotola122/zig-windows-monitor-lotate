@@ -32,10 +32,19 @@ const DMDO_DEFAULT: DWORD = 0;
 const DMDO_90: DWORD = 1;
 const DMDO_180: DWORD = 2;
 const DMDO_270: DWORD = 3;
+const DM_ORIENTATION: DWORD = 0x00000001;
 const DM_DISPLAYORIENTATION: DWORD = 0x00000080;
+const DM_BITSPERPEL: DWORD = 0x00040000;
+const DM_PELSWIDTH: DWORD = 0x00080000;
+const DM_PELSHEIGHT: DWORD = 0x00100000;
+const DM_DISPLAYFREQUENCY: DWORD = 0x00400000;
+const CDS_TEST: DWORD = 0x00000002;
 const CDS_RESET: DWORD = 0x40000000;
-const CDS_UPDATEREGISTRY: DWORD = 0x00000001;
+const CDS_SET_PRIMARY: DWORD = 0x00000010;
 const DISP_CHANGE_SUCCESSFUL: LONG = 0;
+const DISP_CHANGE_BADMODE: LONG = -2;
+const DISP_CHANGE_FAILED: LONG = -1;
+const DISP_CHANGE_RESTART: LONG = 1;
 const ENUM_CURRENT_SETTINGS: DWORD = 0xFFFFFFFF;
 const WM_DESTROY = 0x0002;
 const WM_QUIT = 0x0012;
@@ -54,7 +63,10 @@ const VK_LEFT = 0x25;
 
 // File API constants
 const GENERIC_WRITE = 0x40000000;
+const GENERIC_READ = 0x80000000;
+const FILE_SHARE_READ: DWORD = 1;
 const CREATE_ALWAYS = 2;
+const OPEN_EXISTING = 3;
 const FILE_ATTRIBUTE_NORMAL = 0x00000080;
 const INVALID_HANDLE_VALUE = @as(HANDLE, @ptrFromInt(~@as(usize, 0)));
 const HANDLE = *anyopaque;
@@ -80,30 +92,58 @@ fn W(comptime s: []const u8) type {
     };
 }
 
-// ── Structs ─────────────────────────────────────────────────────
+// ── DEVMODEW struct (Windows SDK exact layout) ──────────────────
+
 const POINTL = extern struct { x: LONG, y: LONG };
 
-const DevModeUnion = extern union {
-    printer: extern struct {
-        orientation: SHORT, paper_size: SHORT, paper_length: SHORT,
-        paper_width: SHORT, scale: SHORT, copies: SHORT,
-        default_source: SHORT, print_quality: SHORT,
-    },
-    display: extern struct {
-        position: POINTL, display_orientation: DWORD, display_fixed_output: DWORD,
-    },
+const DevModeDisplay = extern struct {
+    position: POINTL,                        // 0:  8 bytes
+    display_orientation: DWORD,              // 8:  4 bytes
+    display_fixed_output: DWORD,             // 12: 4 bytes
 };
 
+const DevModePrinter = extern struct {
+    orientation: SHORT,   paper_size: SHORT,   paper_length: SHORT,
+    paper_width: SHORT,   scale: SHORT,        copies: SHORT,
+    default_source: SHORT, print_quality: SHORT,
+};
+
+const DevModeUnion = extern union {
+    printer: DevModePrinter,
+    display: DevModeDisplay,
+};
+
+/// Exact match of Windows DEVMODEW (x64).
+/// Field order and types verified against Windows SDK `<wingdi.h>`.
 const DEVMODEW = extern struct {
-    device_name: [32]WCHAR,
-    spec_version: WORD, driver_version: WORD, size: WORD, driver_extra: WORD,
-    fields: DWORD, u: DevModeUnion,
-    color: SHORT, duplex: SHORT, y_resolution: SHORT, tt_option: SHORT, collate: SHORT,
-    form_name: [32]WCHAR, log_pixels: WORD, bits_per_pel: DWORD,
-    pels_width: DWORD, pels_height: DWORD, display_flags: DWORD,
-    display_frequency: DWORD, icm_method: DWORD, icm_intent: DWORD,
-    media_type: DWORD, dither_type: DWORD, reserved1: DWORD, reserved2: DWORD,
-    panning_width: DWORD, panning_height: DWORD,
+    device_name: [32]WCHAR,                  // 0:   64
+    spec_version: WORD,                      // 64:  2
+    driver_version: WORD,                    // 66:  2
+    size: WORD,                              // 68:  2
+    driver_extra: WORD,                      // 70:  2
+    fields: DWORD,                           // 72:  4
+    u: DevModeUnion,                         // 76: 16
+    color: SHORT,                            // 92:  2
+    duplex: SHORT,                           // 94:  2
+    y_resolution: SHORT,                     // 96:  2
+    tt_option: SHORT,                        // 98:  2
+    collate: SHORT,                          // 100: 2
+    form_name: [32]WCHAR,                    // 102: 64
+    log_pixels: WORD,                        // 166: 2
+    bits_per_pel: DWORD,                     // 168: 4
+    pels_width: DWORD,                       // 172: 4
+    pels_height: DWORD,                      // 176: 4
+    display_flags: DWORD,                    // 180: 4
+    display_frequency: DWORD,                // 184: 4
+    icm_method: DWORD,                       // 188: 4
+    icm_intent: DWORD,                       // 192: 4
+    media_type: DWORD,                       // 196: 4
+    dither_type: DWORD,                      // 200: 4
+    reserved1: DWORD,                        // 204: 4
+    reserved2: DWORD,                        // 208: 4
+    panning_width: DWORD,                    // 212: 4
+    panning_height: DWORD,                   // 216: 4
+    // Total: 220 bytes
 };
 
 const WNDCLASSEXW = extern struct {
@@ -174,25 +214,20 @@ extern "kernel32" fn CloseHandle(hObject: HANDLE) callconv(winapi_cc) BOOL;
 extern "kernel32" fn GetLastError() callconv(winapi_cc) DWORD;
 
 // ── File logger ──────────────────────────────────────────────────
-// Opens screenrotator.log next to the .exe and writes debug messages.
 
 var gLogFile: HANDLE = undefined;
 var gLogBuf: [512]u8 = undefined;
 
 fn logOpen() void {
-    // Get exe path
     var exe_buf: [260]u16 = undefined;
     const len = GetModuleFileNameW(null, &exe_buf, exe_buf.len);
     if (len == 0 or len >= exe_buf.len) {
-        // Fallback: just use "screenrotator.log" in current dir
         gLogFile = CreateFileW(
             W("screenrotator.log").ptr, GENERIC_WRITE, 0, null,
             CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, null,
         );
         return;
     }
-
-    // Find last backslash to get directory
     var i: usize = len;
     while (i > 0) {
         i -= 1;
@@ -201,13 +236,10 @@ fn logOpen() void {
             break;
         }
     }
-    // Append "screenrotator.log"
     const log_name = [_]u16{ 's', 'c', 'r', 'e', 'e', 'n', 'r', 'o', 't', 'a', 't', 'o', 'r', '.', 'l', 'o', 'g', 0 };
-    var j: usize = 0;
-    while (j < log_name.len) : (j += 1) {
-        if (i + j < exe_buf.len) exe_buf[i + j] = log_name[j];
+    for (log_name, 0..) |c, j| {
+        if (i + j < exe_buf.len) exe_buf[i + j] = c;
     }
-
     gLogFile = CreateFileW(
         @as(LPCWSTR, @ptrCast(&exe_buf)), GENERIC_WRITE, 0, null,
         CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, null,
@@ -233,36 +265,89 @@ fn showError(msg: LPCWSTR) void {
     _ = MessageBoxW(null, msg, W("ScreenRotate Error").ptr, MB_OK | MB_ICONERROR);
 }
 
-// ── Rotation ────────────────────────────────────────────────────
+// ── Rotation (CDS_TEST + fallback, full field set) ──────────────
 
 fn rotateDisplay(cw: bool) void {
     debug("rotateDisplay(cw={})", .{cw});
 
+    // Get current display mode via EnumDisplaySettings
     var dm: DEVMODEW = std.mem.zeroes(DEVMODEW);
     dm.size = @sizeOf(DEVMODEW);
+    debug("DEVMODEW.sizeOf={d}", .{@sizeOf(DEVMODEW)});
 
     if (EnumDisplaySettingsW(null, ENUM_CURRENT_SETTINGS, &dm) == 0) {
         debug("EnumDisplaySettingsW FAILED", .{});
         return;
     }
 
+    debug("EnumDisplaySettingsW fields=0x{x} pels={d}x{d} bpp={d} freq={d}",
+        .{ dm.fields, dm.pels_width, dm.pels_height, dm.bits_per_pel, dm.display_frequency });
+
+    // Calculate next orientation
     const cur = dm.u.display.display_orientation;
     debug("Current orientation: {d}", .{cur});
 
     const next = if (cw)
-        switch (cur) { DMDO_DEFAULT => DMDO_90, DMDO_90 => DMDO_180, DMDO_180 => DMDO_270, DMDO_270 => DMDO_DEFAULT, else => DMDO_90 }
+        switch (cur) {
+            DMDO_DEFAULT => DMDO_90,
+            DMDO_90 => DMDO_180,
+            DMDO_180 => DMDO_270,
+            DMDO_270 => DMDO_DEFAULT,
+            else => DMDO_90,
+        }
     else
-        switch (cur) { DMDO_DEFAULT => DMDO_270, DMDO_90 => DMDO_DEFAULT, DMDO_180 => DMDO_90, DMDO_270 => DMDO_180, else => DMDO_270 };
+        switch (cur) {
+            DMDO_DEFAULT => DMDO_270,
+            DMDO_90 => DMDO_DEFAULT,
+            DMDO_180 => DMDO_90,
+            DMDO_270 => DMDO_180,
+            else => DMDO_270,
+        };
+    debug("Target orientation: {d}", .{next});
 
-    dm.fields |= DM_DISPLAYORIENTATION;
+    // Set the orientation
     dm.u.display.display_orientation = next;
     dm.u.display.display_fixed_output = 0;
 
-    const r = ChangeDisplaySettingsExW(null, &dm, null, CDS_RESET | CDS_UPDATEREGISTRY, null);
-    debug("ChangeDisplaySettingsExW result={d}", .{r});
+    // Set ALL necessary field flags (preserve existing + add orientation)
+    dm.fields |= DM_DISPLAYORIENTATION;
+    dm.fields |= DM_BITSPERPEL | DM_PELSWIDTH | DM_PELSHEIGHT | DM_DISPLAYFREQUENCY;
 
-    if (r != DISP_CHANGE_SUCCESSFUL) {
-        debug("Rotation FAILED!", .{});
+    // Strategy 1: CDS_TEST first, then CDS_RESET (no UPDATEREGISTRY)
+    debug("Attempting CDS_TEST...", .{});
+    var result = ChangeDisplaySettingsExW(null, &dm, null, CDS_TEST, null);
+    debug("CDS_TEST result={d}", .{result});
+
+    if (result == DISP_CHANGE_SUCCESSFUL) {
+        debug("CDS_TEST OK, applying with CDS_RESET...", .{});
+        result = ChangeDisplaySettingsExW(null, &dm, null, CDS_RESET, null);
+        debug("CDS_RESET result={d} (0=OK)", .{result});
+    } else {
+        // Strategy 2: try without explicit width/height (orientation-only)
+        debug("CDS_TEST failed, trying orientation-only approach...", .{});
+        dm.fields = DM_DISPLAYORIENTATION; // only orientation
+        result = ChangeDisplaySettingsExW(null, &dm, null, CDS_TEST, null);
+        debug("CDS_TEST (orientation-only) result={d}", .{result});
+
+        if (result == DISP_CHANGE_SUCCESSFUL) {
+            debug("Orientation-only CDS_TEST OK, applying...", .{});
+            result = ChangeDisplaySettingsExW(null, &dm, null, CDS_RESET, null);
+            debug("CDS_RESULT result={d}", .{result});
+        } else {
+            // Strategy 3: try with CDS_RESET directly
+            debug("CDS_TEST failed, trying direct CDS_RESET with primary flag...", .{});
+            dm.fields = DM_DISPLAYORIENTATION;
+            dm.u.display.display_orientation = next;
+            result = ChangeDisplaySettingsExW(null, &dm, null, CDS_RESET | CDS_SET_PRIMARY, null);
+            debug("CDS_RESET|CDS_SET_PRIMARY result={d} err={d}", .{ result, GetLastError() });
+        }
+    }
+
+    if (result != DISP_CHANGE_SUCCESSFUL) {
+        debug("All rotation attempts failed. Last result={d} err={d}",
+            .{ result, GetLastError() });
+    } else {
+        debug("Rotation SUCCESS!", .{});
     }
 }
 
@@ -319,7 +404,7 @@ pub fn main() void {
     };
     debug("hWnd={*}", .{hWnd});
 
-    // Register ALL hotkey variants — individual calls for clarity
+    // Register ALL hotkey variants
     var any_ok = false;
 
     if (RegisterHotKey(hWnd, HOTKEY_IDS.CW_CTRL_ALT_F9, MOD_CONTROL | MOD_ALT | MOD_NOREPEAT, VK_F9) != 0) {
@@ -405,4 +490,6 @@ test "rotation logic" {
     try std.testing.expectEqual(DMDO_DEFAULT, switch (DMDO_270) { DMDO_DEFAULT => DMDO_90, DMDO_90 => DMDO_180, DMDO_180 => DMDO_270, DMDO_270 => DMDO_DEFAULT, else => DMDO_90 });
     try std.testing.expectEqual(DMDO_270, switch (DMDO_DEFAULT) { DMDO_DEFAULT => DMDO_270, DMDO_90 => DMDO_DEFAULT, DMDO_180 => DMDO_90, DMDO_270 => DMDO_180, else => DMDO_270 });
     try std.testing.expectEqual(DMDO_90, switch (DMDO_180) { DMDO_DEFAULT => DMDO_270, DMDO_90 => DMDO_DEFAULT, DMDO_180 => DMDO_90, DMDO_270 => DMDO_180, else => DMDO_270 });
+    // Verify struct size matches Windows SDK DEVMODEW (220 bytes for x64)
+    try std.testing.expectEqual(220, @sizeOf(DEVMODEW));
 }
