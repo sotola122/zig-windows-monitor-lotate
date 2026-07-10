@@ -113,8 +113,6 @@ zig-windows-monitor-lotate/
 │   └── main.zig                  # 本体 (Zig, Win32 API)
 ├── resources/
 │   └── app.rc                    # VERSIONINFO リソース
-├── certs/
-│   └── ScreenRotate.pfx          # 自己署名証明書
 ├── build.zig                     # ビルド設定
 ├── build.zig.zon                 # パッケージ定義
 └── README.md                     # このファイル
@@ -132,13 +130,13 @@ zig-windows-monitor-lotate/
 | ホットキー | `RegisterHotKey` |
 | トレイアイコン | `Shell_NotifyIconW` |
 | CI/CD | GitHub Actions |
-| 署名 | osslsigncode + 自己署名証明書 |
+| 署名 | osslsigncode + GitHub Actions Secrets の証明書 |
 
 ---
 
 ## 🔒 セキュリティ注意事項
 
-- 自己署名証明書で署名されています（ルートCA認証局による署名ではありません）
+- リリース署名に使用する PFX 証明書はリポジトリに保存せず、GitHub Actions Secrets (`CODE_SIGN_PFX_B64`, `CODE_SIGN_PFX_PASSWORD`) から読み込みます
 - 一部のセキュリティソフト（特にSymantec Endpoint Protection等）が初回のみ警告することがあります
 - ご自身の責任でご使用ください
 

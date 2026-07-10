@@ -125,14 +125,29 @@ jobs:
       - name: Install osslsigncode
         run: sudo apt-get install -y -qq osslsigncode
 
-      - name: Sign executables with self-signed certificate
+      - name: Sign executables with code-signing certificate
+        env:
+          CODE_SIGN_PFX_B64: ${{ secrets.CODE_SIGN_PFX_B64 }}
+          CODE_SIGN_PFX_PASSWORD: ${{ secrets.CODE_SIGN_PFX_PASSWORD }}
         run: |
+          set -euo pipefail
+
+          if [ -z "$CODE_SIGN_PFX_B64" ]; then
+            echo "CODE_SIGN_PFX_B64 is not configured; skipping code signing."
+            exit 0
+          fi
+
+          pfx_path="$RUNNER_TEMP/ScreenRotate.pfx"
+          printf '%s' "$CODE_SIGN_PFX_B64" | base64 --decode > "$pfx_path"
+          chmod 600 "$pfx_path"
+
           for exe in ScreenRotate-Debug.exe ScreenRotate-ReleaseSmall.exe; do
             if [ -f "$exe" ]; then
               echo "Signing $exe..."
               mv "$exe" "${exe}.unsigned"
               osslsigncode sign \
-                -pkcs12 certs/ScreenRotate.pfx \
+                -pkcs12 "$pfx_path" \
+                -pass "$CODE_SIGN_PFX_PASSWORD" \
                 -n "ScreenRotate" \
                 -i "https://github.com/sotola122/zig-windows-monitor-lotate" \
                 -in "${exe}.unsigned" \

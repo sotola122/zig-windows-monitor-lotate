@@ -5,3 +5,7 @@ zig-out/
 *.exe
 *.res
 screenrotator.log
+
+# Code-signing certificates must be stored in CI secrets, not in the repository.
+certs/*.pfx
+certs/*.p12
