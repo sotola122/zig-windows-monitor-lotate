@@ -102,7 +102,7 @@ Get-FileHash .\ScreenRotate-v1.1.0-x64.msi -Algorithm SHA256
 
 出力を `SHA256SUMS` の該当行と比べてください。Linux や macOS では `sha256sum --check --ignore-missing SHA256SUMS` が使えます。
 
-MSI と exe には GitHub Actions のビルド来歴の証明（attestation）も付いています。[GitHub CLI](https://cli.github.com/) で、そのファイルがこのリポジトリのリリースワークフローで作られたことを確認できます。
+リポジトリが公開されている間は、MSI と exe に GitHub Actions のビルド来歴の証明（attestation）も付きます。GitHub は個人アカウントの private リポジトリでは attestation を作らないので、private の間に作ったリリースには付きません（`SHA256SUMS` と署名で確認してください）。付いているリリースでは、[GitHub CLI](https://cli.github.com/) で、そのファイルがこのリポジトリのリリースワークフローで作られたことを確認できます。
 
 ```powershell
 gh attestation verify .\ScreenRotate-v1.1.0-x64.msi --repo sotola122/zig-windows-monitor-lotate

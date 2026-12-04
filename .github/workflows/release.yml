@@ -87,9 +87,12 @@ jobs:
           if-no-files-found: error
 
   # Only this job gets the OIDC and attestation permissions, and it never sees the signing secrets.
+  # GitHub refuses attestations for user-owned private repositories, so the job runs only
+  # once the repository is public.
   attest:
     name: attest build provenance
     needs: [package]
+    if: ${{ !github.event.repository.private }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
@@ -110,7 +113,9 @@ jobs:
 
   draft:
     name: draft GitHub release
-    needs: [attest]
+    needs: [package, attest]
+    # Runs when attest succeeded, or was skipped because the repository is private.
+    if: ${{ !cancelled() && needs.package.result == 'success' && (needs.attest.result == 'success' || needs.attest.result == 'skipped') }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
