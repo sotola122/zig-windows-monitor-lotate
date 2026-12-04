@@ -1,0 +1,95 @@
+name: lean
+
+# The Lean 4 model in formal/ (rotation steps, monitor selection): proofs, the
+# axiom check, the committed conformance vectors, and the Zig tests that read
+# them.
+on:
+  push:
+    branches: [main]
+  pull_request:
+    paths:
+      - formal/**
+      - .github/workflows/lean.yml
+      - build.zig
+      - build.zig.zon
+      - src/logic.zig
+      - src/lean_vectors.zig
+      - src/test_logic.zig
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  proofs:
+    name: proofs and vectors
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      # The build itself fails on a declaration that needs more than Lean's
+      # core axioms (Formal/Axioms.lean); this also catches the words in
+      # files the library does not import.
+      - name: No sorry, admit, native_decide or axiom
+        shell: bash
+        run: |
+          set -euo pipefail
+          if grep -rnwE 'sorry|admit|native_decide' --include='*.lean' formal; then
+            echo "::error::formal/ must not use sorry, admit or native_decide"
+            exit 1
+          fi
+          if grep -rnE '^\s*(private\s+)?axiom\s' --include='*.lean' formal; then
+            echo "::error::formal/ must not add axioms"
+            exit 1
+          fi
+      - uses: leanprover/lean-action@v1
+        with:
+          lake-package-directory: formal
+          auto-config: false
+          build: true
+          test: false
+          lint: false
+          # Not lean-action's `leanchecker` input: with Lean v4.36.0 a
+          # leanchecker process that replays two or more modules segfaults
+          # (exit 139, see the next step), and that input checks every
+          # module of `Formal` in one process.
+          leanchecker: false
+      # Replays every declaration in the kernel a second time. One process
+      # per module: leanchecker replays the modules it is given in parallel
+      # tasks and, on v4.36.0, crashes when there is more than one (it
+      # unmaps oleans with `Environment.freeRegions` while another task
+      # may still read them). A module name matches every module below it,
+      # so each name here must have no submodules.
+      - name: Replay the declarations in the kernel
+        working-directory: formal
+        shell: bash
+        run: |
+          set -euo pipefail
+          mods=$(cd .lake/build/lib/lean && find Formal -name '*.olean' | sed -e 's/\.olean$//' -e 's#/#.#g' | sort)
+          if [ -z "$mods" ]; then
+            echo "::error::no Formal modules were built"
+            exit 1
+          fi
+          for m in $mods; do
+            echo "leanchecker $m"
+            lake env leanchecker "$m"
+          done
+      - name: Regenerate the vectors
+        working-directory: formal
+        run: lake exe vectors
+      - name: The committed vectors are current
+        run: git diff --exit-code -- formal/vectors
+
+  conformance:
+    name: Zig against the vectors
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - uses: ./.github/actions/setup-zig
+      - name: Conformance tests
+        run: zig build test-logic

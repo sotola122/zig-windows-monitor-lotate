@@ -1,0 +1,109 @@
+name: Setup Zig
+description: Install the pinned Zig release from ziglang.org, verify its SHA-256, and put it on PATH. The download is cached.
+
+inputs:
+  version:
+    description: Zig version. The checksums below belong to this version, so change both together.
+    required: false
+    default: "0.14.0"
+
+runs:
+  using: composite
+  steps:
+    - name: Select the Zig archive
+      id: zig
+      shell: bash
+      env:
+        VERSION: ${{ inputs.version }}
+        RUNNER_OS_NAME: ${{ runner.os }}
+      run: |
+        set -euo pipefail
+        # SHA-256 values come from https://ziglang.org/download/index.json.
+        if [[ "$VERSION" != "0.14.0" ]]; then
+          echo "No checksum is pinned for Zig $VERSION; add it to .github/actions/setup-zig/action.yml." >&2
+          exit 1
+        fi
+        case "$RUNNER_OS_NAME" in
+          Linux)
+            archive="zig-linux-x86_64-$VERSION.tar.xz"
+            sha256=473ec26806133cf4d1918caf1a410f8403a13d979726a9045b421b685031a982
+            ;;
+          Windows)
+            archive="zig-windows-x86_64-$VERSION.zip"
+            sha256=f53e5f9011ba20bbc3e0e6d0a9441b31eb227a97bac0e7d24172f1b8b27b4371
+            ;;
+          *)
+            echo "Unsupported runner OS: $RUNNER_OS_NAME" >&2
+            exit 1
+            ;;
+        esac
+        {
+          echo "archive=$archive"
+          echo "sha256=$sha256"
+          echo "url=https://ziglang.org/download/$VERSION/$archive"
+        } >> "$GITHUB_OUTPUT"
+
+    - name: Restore the Zig download cache
+      id: cache
+      uses: actions/cache@v4
+      with:
+        path: ${{ runner.temp }}/zig-download
+        key: zig-${{ steps.zig.outputs.archive }}-${{ steps.zig.outputs.sha256 }}
+
+    - name: Download Zig
+      if: steps.cache.outputs.cache-hit != 'true'
+      shell: bash
+      env:
+        ARCHIVE: ${{ steps.zig.outputs.archive }}
+        URL: ${{ steps.zig.outputs.url }}
+        DOWNLOAD_DIR: ${{ runner.temp }}/zig-download
+      run: |
+        set -euo pipefail
+        mkdir -p "$DOWNLOAD_DIR"
+        curl --fail --silent --show-error --location --retry 5 --retry-all-errors --output "$DOWNLOAD_DIR/$ARCHIVE" "$URL"
+
+    # Runs on cache hits too: a cached file is checked again before it is used.
+    - name: Verify the SHA-256
+      shell: bash
+      env:
+        ARCHIVE: ${{ steps.zig.outputs.archive }}
+        SHA256: ${{ steps.zig.outputs.sha256 }}
+        DOWNLOAD_DIR: ${{ runner.temp }}/zig-download
+      run: |
+        set -euo pipefail
+        echo "$SHA256  $DOWNLOAD_DIR/$ARCHIVE" | sha256sum --check -
+
+    - name: Extract Zig (Linux)
+      if: runner.os == 'Linux'
+      shell: bash
+      env:
+        ARCHIVE: ${{ steps.zig.outputs.archive }}
+        DOWNLOAD_DIR: ${{ runner.temp }}/zig-download
+      run: |
+        set -euo pipefail
+        dest="$RUNNER_TEMP/zig"
+        mkdir -p "$dest"
+        tar -xJf "$DOWNLOAD_DIR/$ARCHIVE" -C "$dest" --strip-components=1
+        echo "$dest" >> "$GITHUB_PATH"
+
+    - name: Extract Zig (Windows)
+      if: runner.os == 'Windows'
+      shell: pwsh
+      env:
+        ARCHIVE: ${{ steps.zig.outputs.archive }}
+        DOWNLOAD_DIR: ${{ runner.temp }}/zig-download
+      run: |
+        $extract = Join-Path $env:RUNNER_TEMP 'zig-extract'
+        Expand-Archive -LiteralPath (Join-Path $env:DOWNLOAD_DIR $env:ARCHIVE) -DestinationPath $extract -Force
+        $dir = Get-ChildItem -LiteralPath $extract -Directory | Select-Object -First 1
+        Add-Content -LiteralPath $env:GITHUB_PATH -Value $dir.FullName
+
+    - name: Show the Zig version
+      shell: bash
+      env:
+        VERSION: ${{ inputs.version }}
+      run: |
+        set -euo pipefail
+        actual=$(zig version)
+        echo "zig $actual"
+        test "$actual" = "$VERSION"

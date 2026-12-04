@@ -1,0 +1,98 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  Per-user MSI for ScreenRotate (WiX Toolset v5). Build it with:
+
+    wix build installer/ScreenRotate.wxs -arch x64 -ext WixToolset.Util.wixext
+      -o ScreenRotate.msi -d Version=1.1.0 -d ExePath=path\to\ScreenRotate.exe
+      -d RepoRoot=. [-d CertPath=path\to\ScreenRotate-codesign.cer]
+
+  Version must be numeric (x.y.z) and comes from build.zig.zon. CertPath is
+  only passed for a signed release; without it the .cer file is not part of
+  the package. WixToolset.Util.wixext must match the wix CLI version
+  (`wix extension add -g WixToolset.Util.wixext/5.0.2`).
+
+  Install options (no UI; pass them on the msiexec command line):
+    AUTOSTART=0   do not register ScreenRotate to start at sign-in
+-->
+<Wix xmlns="http://wixtoolset.org/schemas/v4/wxs" xmlns:util="http://wixtoolset.org/schemas/v4/wxs/util">
+  <!-- UpgradeCode identifies the product across versions. It was generated
+       once and MUST NEVER CHANGE: a different value makes Windows treat a new
+       MSI as another product, so upgrades stop replacing old installs. -->
+  <Package
+      Name="ScreenRotate"
+      Manufacturer="sotola122"
+      Version="$(Version)"
+      UpgradeCode="971AD2B7-C1A6-4D8A-BFDE-9D7727201B56"
+      Language="1033"
+      Scope="perUser"
+      Compressed="yes">
+
+    <SummaryInformation Description="ScreenRotate - display rotation utility" />
+
+    <MajorUpgrade DowngradeErrorMessage="A newer version of ScreenRotate is already installed." />
+    <MediaTemplate EmbedCab="yes" />
+
+    <Icon Id="AppIcon.ico" SourceFile="$(RepoRoot)\resources\icon.ico" />
+    <Property Id="ARPPRODUCTICON" Value="AppIcon.ico" />
+    <Property Id="ARPURLINFOABOUT" Value="https://github.com/sotola122/zig-windows-monitor-lotate" />
+    <Property Id="ARPHELPLINK" Value="https://github.com/sotola122/zig-windows-monitor-lotate" />
+    <Property Id="ARPURLUPDATEINFO" Value="https://github.com/sotola122/zig-windows-monitor-lotate/releases" />
+
+    <!-- Start at sign-in is on by default; AUTOSTART=0 turns the feature off. -->
+    <Property Id="AUTOSTART" Value="1" />
+
+    <!-- ScreenRotate keeps no state (only hotkeys and a tray icon), so an
+         instance that is still running is ended before files are replaced or
+         removed. A close message cannot work: the app's only window is a
+         message-only window, which EnumWindows (used by CloseApplication to
+         find windows) never returns. TerminateProcess therefore ends the
+         process, and RebootPrompt="no" is required because the reboot prompt
+         would take precedence over terminating. Without this, the running
+         exe is locked and an upgrade or uninstall would need a restart. -->
+    <util:CloseApplication Id="CloseScreenRotate" Target="ScreenRotate.exe" RebootPrompt="no" TerminateProcess="1" />
+
+    <StandardDirectory Id="LocalAppDataFolder">
+      <Directory Id="ProgramsDir" Name="Programs">
+        <Directory Id="INSTALLFOLDER" Name="ScreenRotate" />
+      </Directory>
+    </StandardDirectory>
+
+    <Feature Id="Main" Title="ScreenRotate" Level="1" AllowAbsent="no">
+      <ComponentGroupRef Id="AppFiles" />
+      <Feature Id="AutoStart" Title="Start at sign-in" Level="1">
+        <ComponentGroupRef Id="AutoStartEntry" />
+        <Level Value="0" Condition="AUTOSTART = &quot;0&quot;" />
+      </Feature>
+    </Feature>
+  </Package>
+
+  <Fragment>
+    <ComponentGroup Id="AppFiles" Directory="INSTALLFOLDER">
+      <!-- One component: the files and the Start menu shortcut are installed
+           and removed together. The HKCU value is the key path (per-user rule). -->
+      <Component Id="AppComponent" Guid="277474CE-BDE3-4118-BEE0-3062E8D864E7">
+        <RegistryValue Root="HKCU" Key="Software\sotola122\ScreenRotate" Name="Installed" Type="integer" Value="1" KeyPath="yes" />
+        <File Id="ScreenRotateExe" Source="$(ExePath)" Name="ScreenRotate.exe" />
+        <File Id="LicenseFile" Source="$(RepoRoot)\LICENSE" Name="LICENSE" />
+<?ifdef CertPath ?>
+        <File Id="CodeSignCert" Source="$(CertPath)" Name="ScreenRotate-codesign.cer" />
+<?endif?>
+        <RemoveFolder Id="RemoveInstallFolder" Directory="INSTALLFOLDER" On="uninstall" />
+        <RemoveFolder Id="RemoveProgramsDir" Directory="ProgramsDir" On="uninstall" />
+        <Shortcut Id="ScreenRotateShortcut" Directory="ProgramMenuFolder" Name="ScreenRotate" Description="Display rotation utility (Ctrl+Alt+Right / Ctrl+Alt+Left)" Target="[#ScreenRotateExe]" WorkingDirectory="INSTALLFOLDER" />
+      </Component>
+    </ComponentGroup>
+  </Fragment>
+
+  <Fragment>
+    <ComponentGroup Id="AutoStartEntry" Directory="INSTALLFOLDER">
+      <!-- Per-user Run key: Windows starts the exe when this user signs in.
+           Uninstall (or removing the feature) deletes the value. The path is
+           built from INSTALLFOLDER, not [#ScreenRotateExe]: a file reference
+           from another component fails ICE69. -->
+      <Component Id="AutoStartComponent" Guid="0A04C3EC-BEAE-45FC-BAB1-B7B815BDC0DF">
+        <RegistryValue Root="HKCU" Key="Software\Microsoft\Windows\CurrentVersion\Run" Name="ScreenRotate" Type="string" Value="&quot;[INSTALLFOLDER]ScreenRotate.exe&quot;" KeyPath="yes" />
+      </Component>
+    </ComponentGroup>
+  </Fragment>
+</Wix>

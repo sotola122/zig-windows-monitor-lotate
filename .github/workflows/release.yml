@@ -1,0 +1,147 @@
+name: release
+
+on:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: read
+
+jobs:
+  # Fail early, before any build: the tag must be v<version> from build.zig.zon
+  # (the same version resources/app.rc carries) and the signing secrets must exist.
+  verify:
+    name: tag and secrets
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v7
+      - name: Require the tag to match the version
+        env:
+          TAG: ${{ github.ref_name }}
+        run: .github/scripts/check-version.sh "$TAG"
+      - name: Require the code-signing secrets
+        env:
+          WINDOWS_SIGN_PFX_BASE64: ${{ secrets.WINDOWS_SIGN_PFX_BASE64 }}
+          WINDOWS_SIGN_PFX_PASSWORD: ${{ secrets.WINDOWS_SIGN_PFX_PASSWORD }}
+        run: |
+          for name in WINDOWS_SIGN_PFX_BASE64 WINDOWS_SIGN_PFX_PASSWORD; do
+            if [[ -z "${!name}" ]]; then
+              echo "::error::The repository secret $name is not set. A release needs it to sign the Windows files."
+              exit 1
+            fi
+          done
+
+  # Packaging waits for the same gate as CI: no release from a red tree.
+  gate:
+    name: ci
+    needs: [verify]
+    uses: ./.github/workflows/ci.yml
+
+  package:
+    name: build and sign (windows)
+    needs: [gate]
+    runs-on: windows-latest
+    timeout-minutes: 30
+    env:
+      TAG: ${{ github.ref_name }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: ./.github/actions/setup-zig
+      - uses: ./.github/actions/build-windows
+      - name: Sign ScreenRotate.exe and export the public certificate
+        shell: pwsh
+        env:
+          WINDOWS_SIGN_PFX_BASE64: ${{ secrets.WINDOWS_SIGN_PFX_BASE64 }}
+          WINDOWS_SIGN_PFX_PASSWORD: ${{ secrets.WINDOWS_SIGN_PFX_PASSWORD }}
+        run: .github/scripts/sign.ps1 -Files dist/ScreenRotate.exe -CertOut dist/ScreenRotate-codesign.cer
+      - name: Write the certificate fingerprints
+        shell: pwsh
+        run: .github/scripts/cert-info.ps1 -Cert dist/ScreenRotate-codesign.cer -Out dist/ScreenRotate-codesign.cer.txt
+      - uses: ./.github/actions/build-msi
+        with:
+          exe: dist/ScreenRotate.exe
+          out: dist/ScreenRotate-x64.msi
+          cert: dist/ScreenRotate-codesign.cer
+      - name: Sign the MSI
+        shell: pwsh
+        env:
+          WINDOWS_SIGN_PFX_BASE64: ${{ secrets.WINDOWS_SIGN_PFX_BASE64 }}
+          WINDOWS_SIGN_PFX_PASSWORD: ${{ secrets.WINDOWS_SIGN_PFX_PASSWORD }}
+        run: .github/scripts/sign.ps1 -Files dist/ScreenRotate-x64.msi
+      # The Debug exe and its pdb are a debug asset and are not signed.
+      - name: Stage the release assets
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force assets | Out-Null
+          Copy-Item dist/ScreenRotate-x64.msi "assets/ScreenRotate-$env:TAG-x64.msi"
+          Copy-Item dist/ScreenRotate.exe "assets/ScreenRotate-$env:TAG-x64.exe"
+          Compress-Archive -Path dist-debug/ScreenRotate.exe, dist-debug/ScreenRotate.pdb -DestinationPath "assets/ScreenRotate-$env:TAG-x64-debug.zip"
+          Copy-Item dist/ScreenRotate-codesign.cer, dist/ScreenRotate-codesign.cer.txt, LICENSE assets/
+          Get-ChildItem assets | Format-Table Name, Length
+      - uses: actions/upload-artifact@v7
+        with:
+          name: release-assets
+          path: assets/
+          if-no-files-found: error
+
+  # Only this job gets the OIDC and attestation permissions, and it never sees the signing secrets.
+  attest:
+    name: attest build provenance
+    needs: [package]
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      id-token: write
+      attestations: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: release-assets
+          path: assets
+      - name: Attest build provenance
+        uses: actions/attest-build-provenance@v4
+        with:
+          subject-path: |
+            assets/ScreenRotate-${{ github.ref_name }}-x64.msi
+            assets/ScreenRotate-${{ github.ref_name }}-x64.exe
+
+  draft:
+    name: draft GitHub release
+    needs: [attest]
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: release-assets
+          path: assets
+      - name: Create draft release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          for f in "ScreenRotate-$TAG-x64.msi" "ScreenRotate-$TAG-x64.exe" "ScreenRotate-$TAG-x64-debug.zip" ScreenRotate-codesign.cer ScreenRotate-codesign.cer.txt LICENSE; do
+            test -f "assets/$f" || { echo "::error::missing release asset $f"; exit 1; }
+          done
+          # SHA256SUMS covers every other release asset.
+          (
+            cd assets
+            find . -maxdepth 1 -type f ! -name SHA256SUMS -printf '%f\0' | sort -z | xargs -0 sha256sum > SHA256SUMS
+            sha256sum --check SHA256SUMS
+          )
+          if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh release upload "$TAG" --repo "$GITHUB_REPOSITORY" assets/* --clobber
+          else
+            gh release create "$TAG" \
+              --repo "$GITHUB_REPOSITORY" \
+              --draft \
+              --title "$TAG" \
+              --notes "Draft release. This workflow does not publish it." \
+              assets/*
+          fi

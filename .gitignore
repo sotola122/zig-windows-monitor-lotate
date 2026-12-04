@@ -5,3 +5,10 @@ zig-out/
 *.exe
 *.res
 screenrotator.log
+*.pfx
+*.msi
+*.wixpdb
+dist/
+dist-debug/
+out/
+assets/

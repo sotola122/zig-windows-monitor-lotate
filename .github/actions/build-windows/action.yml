@@ -1,0 +1,45 @@
+name: Build Windows binaries
+description: Build ScreenRotate natively on Windows (ReleaseSmall and Debug), check the PE headers, and stage the results.
+
+inputs:
+  release-dest:
+    description: Directory that receives the ReleaseSmall ScreenRotate.exe
+    required: false
+    default: dist
+  debug-dest:
+    description: Directory that receives the Debug ScreenRotate.exe and ScreenRotate.pdb
+    required: false
+    default: dist-debug
+
+runs:
+  using: composite
+  steps:
+    - name: Build ReleaseSmall
+      shell: pwsh
+      run: |
+        zig build -Doptimize=ReleaseSmall --prefix out/release
+        if ($LASTEXITCODE -ne 0) { throw "zig build (ReleaseSmall) failed with exit code $LASTEXITCODE" }
+
+    - name: Build Debug
+      shell: pwsh
+      run: |
+        zig build -Doptimize=Debug --prefix out/debug
+        if ($LASTEXITCODE -ne 0) { throw "zig build (Debug) failed with exit code $LASTEXITCODE" }
+
+    # The ReleaseSmall exe is about 17 KB; 64 KiB catches an accidental dependency or std bloat.
+    - name: Check the PE headers
+      shell: pwsh
+      run: |
+        .github/scripts/check-pe.ps1 -Path out/release/bin/ScreenRotate.exe -MaxBytes 65536
+        .github/scripts/check-pe.ps1 -Path out/debug/bin/ScreenRotate.exe
+
+    - name: Stage the binaries
+      shell: pwsh
+      env:
+        RELEASE_DEST: ${{ inputs.release-dest }}
+        DEBUG_DEST: ${{ inputs.debug-dest }}
+      run: |
+        if (-not (Test-Path -LiteralPath out/debug/bin/ScreenRotate.pdb)) { throw 'The Debug build did not produce ScreenRotate.pdb.' }
+        New-Item -ItemType Directory -Force $env:RELEASE_DEST, $env:DEBUG_DEST | Out-Null
+        Copy-Item out/release/bin/ScreenRotate.exe $env:RELEASE_DEST
+        Copy-Item out/debug/bin/ScreenRotate.exe, out/debug/bin/ScreenRotate.pdb $env:DEBUG_DEST
