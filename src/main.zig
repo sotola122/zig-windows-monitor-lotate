@@ -62,6 +62,7 @@ const WM_CLOSE = 0x0010;
 const WM_QUIT = 0x0012;
 const WM_COMMAND = 0x0111;
 const WM_HOTKEY = 0x0312;
+const WM_TIMER = 0x0113;
 const WM_USER = 0x0400;
 const WM_TRAYICON = WM_USER + 1;
 const WM_LBUTTONDBLCLK = 0x0203;
@@ -87,17 +88,25 @@ const VK_LEFT = 0x25;
 
 // ── Window styles ──────────────────────────────────────────────
 const COLOR_BTNFACE: i32 = 15;
+/// A popup window that is never shown (no `WS_VISIBLE`); `WS_EX_TOOLWINDOW` keeps it out of the taskbar and Alt+Tab.
+const WS_POPUP: DWORD = 0x80000000;
+const WS_EX_TOOLWINDOW: DWORD = 0x00000080;
 
 // ── Tray icon ──────────────────────────────────────────────────
 const NIM_ADD: DWORD = 0;
+const NIM_MODIFY: DWORD = 1;
 const NIM_DELETE: DWORD = 2;
 const NIF_MESSAGE: UINT = 0x00000001;
 const NIF_ICON: UINT = 0x00000002;
 const NIF_TIP: UINT = 0x00000004;
+const NIF_INFO: UINT = 0x00000010;
+const NIIF_INFO: DWORD = 0x00000001;
 
 // ── Menu constants ────────────────────────────────────────────
 const IDM_EXIT: u16 = 100;
 const MF_STRING: UINT = 0x00000000;
+const MF_GRAYED: UINT = 0x00000001;
+const MF_SEPARATOR: UINT = 0x00000800;
 const TPM_RIGHTBUTTON: UINT = 0x0002;
 
 // ── Standard icon/cursor IDs ──────────────────────────────────
@@ -203,6 +212,21 @@ const WNDCLASSEXW = extern struct {
 };
 
 // ── Tray icon notification data structure ─────────────────────
+const GUID = extern struct {
+    Data1: u32,
+    Data2: u16,
+    Data3: u16,
+    Data4: [8]u8,
+};
+
+const NotifyIconTimeoutUnion = extern union {
+    uTimeout: UINT,
+    uVersion: UINT,
+};
+
+/// Full `NOTIFYICONDATAW` of shellapi.h (Vista and later), through `hBalloonIcon`:
+/// 976 bytes on x64. `uVersion` stays 0 (no `NIM_SETVERSION`), so the callback
+/// `lParam` is the plain mouse message.
 const NOTIFYICONDATAW = extern struct {
     cbSize: DWORD,
     hWnd: HWND,
@@ -211,6 +235,14 @@ const NOTIFYICONDATAW = extern struct {
     uCallbackMessage: UINT,
     hIcon: ?HICON,
     szTip: [128]WCHAR,
+    dwState: DWORD,
+    dwStateMask: DWORD,
+    szInfo: [256]WCHAR,
+    u: NotifyIconTimeoutUnion,
+    szInfoTitle: [64]WCHAR,
+    dwInfoFlags: DWORD,
+    guidItem: GUID,
+    hBalloonIcon: ?HICON,
 };
 
 // ── Active-window detection types ──────────────────────────────
@@ -371,6 +403,11 @@ extern "user32" fn DispatchMessageW(lpMsg: *const anyopaque) callconv(winapi_cc)
 extern "user32" fn PostQuitMessage(nExitCode: i32) callconv(winapi_cc) void;
 extern "user32" fn MessageBoxW(hWnd: ?HWND, lpText: LPCWSTR, lpCaption: LPCWSTR, uType: UINT) callconv(winapi_cc) i32;
 extern "user32" fn WaitMessage() callconv(winapi_cc) BOOL;
+extern "user32" fn SetTimer(hWnd: ?HWND, nIDEvent: usize, uElapse: UINT, lpTimerFunc: ?*anyopaque) callconv(winapi_cc) usize;
+extern "user32" fn KillTimer(hWnd: ?HWND, uIDEvent: usize) callconv(winapi_cc) BOOL;
+extern "user32" fn RegisterWindowMessageW(lpString: LPCWSTR) callconv(winapi_cc) UINT;
+extern "user32" fn FindWindowW(lpClassName: ?LPCWSTR, lpWindowName: ?LPCWSTR) callconv(winapi_cc) ?HWND;
+extern "user32" fn PostMessageW(hWnd: HWND, msg: UINT, wParam: WPARAM, lParam: LPARAM) callconv(winapi_cc) BOOL;
 
 // ── Window visibility ─────────────────────────────────────────
 extern "user32" fn ShowWindow(hWnd: HWND, nCmdShow: i32) callconv(winapi_cc) BOOL;
@@ -439,6 +476,7 @@ extern "kernel32" fn CloseHandle(hObject: HANDLE) callconv(winapi_cc) BOOL;
 extern "kernel32" fn CreateMutexW(lpMutexAttributes: ?*anyopaque, bInitialOwner: BOOL, lpName: LPCWSTR) callconv(winapi_cc) ?HANDLE;
 extern "kernel32" fn GetLastError() callconv(winapi_cc) DWORD;
 extern "kernel32" fn Sleep(dwMilliseconds: DWORD) callconv(winapi_cc) void;
+extern "kernel32" fn GetCommandLineW() callconv(winapi_cc) LPCWSTR;
 
 // ── Tray icon API ──────────────────────────────────────────────
 extern "shell32" fn Shell_NotifyIconW(dwMessage: DWORD, lpData: *NOTIFYICONDATAW) callconv(winapi_cc) BOOL;
@@ -548,13 +586,27 @@ fn showHotkeyError(code: DWORD) void {
 }
 
 // ── Global window / tray state ─────────────────────────────────
+const window_class = W("ScreenRotateHW").ptr;
 var g_hWnd: HWND = undefined;
 var g_nid: NOTIFYICONDATAW = undefined;
+/// Registered window messages; their ids are handed out per session.
+var g_msg_taskbar_created: UINT = 0;
+var g_msg_show_running: UINT = 0;
+/// The icon is in the notification area right now.
+var g_tray_added = false;
+/// A balloon is owed; it is shown as soon as the icon exists.
+var g_balloon_pending = false;
+/// `NIM_ADD` retries made since the last `startTrayIcon`.
+var g_tray_attempts: u32 = 0;
+
+const tray_retry_timer_id: usize = 1;
+const balloon_title = "ScreenRotate is running";
+const balloon_text = "Ctrl+Alt+Right / Ctrl+Alt+Left rotate the screen. Right-click the tray icon to exit.";
 
 // ── Tray icon helpers ───────────────────────────────────────────
 
-fn createTrayIcon(hWnd: HWND) void {
-    const hInst = GetModuleHandleW(null) orelse return;
+fn initTrayData(hWnd: HWND) void {
+    const hInst = GetModuleHandleW(null);
     g_nid = std.mem.zeroes(NOTIFYICONDATAW);
     g_nid.cbSize = @sizeOf(NOTIFYICONDATAW);
     g_nid.hWnd = hWnd;
@@ -565,8 +617,66 @@ fn createTrayIcon(hWnd: HWND) void {
     // Set tooltip text: "ScreenRotate v<version>"
     const tip = comptime W(app_title);
     @memcpy(g_nid.szTip[0..tip.data.len], &tip.data);
-    _ = Shell_NotifyIconW(NIM_ADD, &g_nid);
-    debug("createTrayIcon: Shell_NotifyIconW(NIM_ADD)", .{});
+}
+
+/// Asks the shell for the icon; returns whether it accepted it.
+fn addTrayIcon() bool {
+    const ok = Shell_NotifyIconW(NIM_ADD, &g_nid) != 0;
+    debug("Shell_NotifyIconW(NIM_ADD) -> {s}, GetLastError={d}", .{ if (ok) "ok" else "FAILED", GetLastError() });
+    return ok;
+}
+
+/// The icon is in the notification area: stop retrying and show an owed balloon.
+fn trayIconAdded(hWnd: HWND) void {
+    g_tray_added = true;
+    _ = KillTimer(hWnd, tray_retry_timer_id);
+    if (g_balloon_pending) showBalloon();
+}
+
+/// Adds the icon at window creation and again on `TaskbarCreated`. When the
+/// shell refuses (it is not ready at sign-in), `retryTrayIcon` keeps trying
+/// from a timer.
+fn startTrayIcon(hWnd: HWND) void {
+    initTrayData(hWnd);
+    g_tray_added = false;
+    g_tray_attempts = 0;
+    if (addTrayIcon()) {
+        trayIconAdded(hWnd);
+        return;
+    }
+    _ = SetTimer(hWnd, tray_retry_timer_id, logic.tray_retry_interval_ms, null);
+}
+
+fn retryTrayIcon(hWnd: HWND) void {
+    g_tray_attempts += 1;
+    debug("retryTrayIcon: attempt {d}", .{g_tray_attempts});
+    // A NIM_ADD that timed out can still have created the icon; NIM_MODIFY succeeds only then.
+    if (addTrayIcon() or Shell_NotifyIconW(NIM_MODIFY, &g_nid) != 0) {
+        trayIconAdded(hWnd);
+        return;
+    }
+    if (!logic.trayRetryAgain(g_tray_attempts)) {
+        _ = KillTimer(hWnd, tray_retry_timer_id);
+        debug("retryTrayIcon: giving up after {d} attempts", .{g_tray_attempts});
+    }
+}
+
+/// Shows the "ScreenRotate is running" balloon, or as soon as the icon exists.
+fn showBalloon() void {
+    if (!g_tray_added) {
+        g_balloon_pending = true;
+        return;
+    }
+    g_balloon_pending = false;
+    var nid = g_nid;
+    nid.uFlags = NIF_INFO;
+    nid.dwInfoFlags = NIIF_INFO;
+    const title = comptime W(balloon_title);
+    const text = comptime W(balloon_text);
+    @memcpy(nid.szInfoTitle[0..title.data.len], &title.data);
+    @memcpy(nid.szInfo[0..text.data.len], &text.data);
+    const ok = Shell_NotifyIconW(NIM_MODIFY, &nid) != 0;
+    debug("showBalloon: Shell_NotifyIconW(NIM_MODIFY, NIF_INFO) -> {s}, GetLastError={d}", .{ if (ok) "ok" else "FAILED", GetLastError() });
 }
 
 fn removeTrayIcon() void {
@@ -793,16 +903,31 @@ fn retryWithSwappedResolution(dir: logic.Direction) void {
 fn wndProc(hWnd: HWND, msg: UINT, wParam: WPARAM, lParam: LPARAM) callconv(winapi_cc) LRESULT {
     if (msg == WM_CREATE) {
         debug("WM_CREATE", .{});
-        createTrayIcon(hWnd);
+        startTrayIcon(hWnd);
+        return 0;
+    }
+    if (msg == WM_TIMER) {
+        if (wParam == tray_retry_timer_id) retryTrayIcon(hWnd);
+        return 0;
+    }
+    if (g_msg_taskbar_created != 0 and msg == g_msg_taskbar_created) {
+        debug("TaskbarCreated — adding the tray icon again", .{});
+        startTrayIcon(hWnd);
+        return 0;
+    }
+    if (g_msg_show_running != 0 and msg == g_msg_show_running) {
+        debug("ShowRunning from a second launch", .{});
+        showBalloon();
         return 0;
     }
     if (msg == WM_CLOSE) {
-        debug("WM_CLOSE — destroying message-only window", .{});
+        debug("WM_CLOSE — destroying the hidden window", .{});
         _ = DestroyWindow(hWnd);
         return 0;
     }
     if (msg == WM_DESTROY) {
         debug("WM_DESTROY", .{});
+        _ = KillTimer(hWnd, tray_retry_timer_id);
         removeTrayIcon();
         PostQuitMessage(0);
         return 0;
@@ -814,6 +939,9 @@ fn wndProc(hWnd: HWND, msg: UINT, wParam: WPARAM, lParam: LPARAM) callconv(winap
             _ = GetCursorPos(&pt);
             const hMenu = CreatePopupMenu();
             if (@intFromPtr(hMenu) != 0) {
+                _ = AppendMenuW(hMenu, MF_STRING | MF_GRAYED, 0, W(app_title).ptr);
+                _ = AppendMenuW(hMenu, MF_STRING | MF_GRAYED, 0, W("Hotkeys: Ctrl+Alt+Right / Ctrl+Alt+Left").ptr);
+                _ = AppendMenuW(hMenu, MF_SEPARATOR, 0, W("").ptr);
                 _ = AppendMenuW(hMenu, MF_STRING, IDM_EXIT, W("Exit").ptr);
                 _ = TrackPopupMenu(hMenu, TPM_RIGHTBUTTON, pt.x, pt.y, 0, hWnd, null);
                 _ = DestroyMenu(hMenu);
@@ -826,7 +954,7 @@ fn wndProc(hWnd: HWND, msg: UINT, wParam: WPARAM, lParam: LPARAM) callconv(winap
         const cmd = @as(u16, @truncate(@as(usize, @intCast(wParam))));
         if (cmd == IDM_EXIT) {
             debug("WM_COMMAND: IDM_EXIT", .{});
-            PostQuitMessage(0);
+            _ = DestroyWindow(hWnd);
             return 0;
         }
         return 0;
@@ -844,12 +972,30 @@ pub fn main() void {
     // One instance per user session: a second copy could not register the
     // hotkeys anyway. The handle stays open until the process exits.
     _ = CreateMutexW(null, 0, W("Local\\ScreenRotate.sotola122.SingleInstance").ptr);
-    if (GetLastError() == ERROR_ALREADY_EXISTS) {
-        debug("Another instance is running; exiting", .{});
+    const already_running = GetLastError() == ERROR_ALREADY_EXISTS;
+    g_msg_show_running = RegisterWindowMessageW(W("ScreenRotate.ShowRunning").ptr);
+    if (already_running) {
+        debug("Another instance is running", .{});
+        // Ask the running instance to show its balloon and exit silently; the
+        // dialog is only for the case that its window cannot be found.
+        if (g_msg_show_running != 0) {
+            if (FindWindowW(window_class, null)) |running| {
+                if (PostMessageW(running, g_msg_show_running, 0, 0) != 0) {
+                    debug("Posted ShowRunning to the running instance; exiting", .{});
+                    logClose();
+                    return;
+                }
+            }
+        }
         showMessage(W("ScreenRotate is already running. Its icon is in the notification area (system tray).").ptr, MB_ICONINFORMATION);
         logClose();
         return;
     }
+
+    // Started by the user (no --autostart from the Run key): confirm with a balloon.
+    g_balloon_pending = !logic.hasArg(std.mem.span(GetCommandLineW()), logic.autostart_flag);
+    debug("balloon pending={}", .{g_balloon_pending});
+    g_msg_taskbar_created = RegisterWindowMessageW(W("TaskbarCreated").ptr);
 
     // Init
     const hInst = GetModuleHandleW(null) orelse {
@@ -861,7 +1007,6 @@ pub fn main() void {
     debug("hInst={*}", .{hInst});
 
     // Register window class with icon and cursor
-    const cls = W("ScreenRotateHW").ptr;
     const wc = WNDCLASSEXW{
         .cbSize = @sizeOf(WNDCLASSEXW),
         .style = 0,
@@ -873,7 +1018,7 @@ pub fn main() void {
         .hCursor = LoadCursorW(null, IDC_ARROW),
         .hbrBackground = @as(?HBRUSH, @ptrFromInt(@as(usize, @intCast(COLOR_BTNFACE + 1)))),
         .lpszMenuName = null,
-        .lpszClassName = cls,
+        .lpszClassName = window_class,
         .hIconSm = LoadIconW(hInst, IDI_APP),
     };
     if (RegisterClassExW(&wc) == 0) {
@@ -884,18 +1029,18 @@ pub fn main() void {
     }
     debug("RegisterClassExW OK", .{});
 
-    // Create message-only window (no visual resources, just message queue)
-    const HWND_MESSAGE = @as(HWND, @ptrFromInt(@as(usize, @bitCast(@as(isize, -3)))));
+    // Hidden top-level window, never shown. Unlike a message-only window it
+    // receives the broadcast TaskbarCreated and the close message of the installer.
     const hWnd = CreateWindowExW(
-        0,
-        cls,
+        WS_EX_TOOLWINDOW,
+        window_class,
         W(app_title).ptr,
+        WS_POPUP,
         0,
         0,
         0,
         0,
-        0,
-        HWND_MESSAGE,
+        null,
         null,
         hInst,
         null,
@@ -937,12 +1082,14 @@ pub fn main() void {
         .none_taken => {
             debug("ALL HOTKEYS TAKEN", .{});
             showError(W(hotkeys_taken_text).ptr);
+            removeTrayIcon();
             logClose();
             return;
         },
         .none_other => {
             debug("ALL HOTKEYS FAILED", .{});
             showHotkeyError(if (err_cw != 0) err_cw else err_ccw);
+            removeTrayIcon();
             logClose();
             return;
         },
@@ -1033,6 +1180,29 @@ test "window and message structures match winuser.h" {
     try expectEqual(16, @sizeOf(RECT));
     try expectEqual(48, @sizeOf(MSG));
     try expectEqual(80, @sizeOf(WNDCLASSEXW));
+}
+
+test "NOTIFYICONDATAW matches shellapi.h" {
+    try expectEqual(16, @sizeOf(GUID));
+    try expectEqual(976, @sizeOf(NOTIFYICONDATAW));
+    try expectEqual(8, @offsetOf(NOTIFYICONDATAW, "hWnd"));
+    try expectEqual(16, @offsetOf(NOTIFYICONDATAW, "uID"));
+    try expectEqual(20, @offsetOf(NOTIFYICONDATAW, "uFlags"));
+    try expectEqual(24, @offsetOf(NOTIFYICONDATAW, "uCallbackMessage"));
+    try expectEqual(32, @offsetOf(NOTIFYICONDATAW, "hIcon"));
+    try expectEqual(40, @offsetOf(NOTIFYICONDATAW, "szTip"));
+    try expectEqual(128, @sizeOf(@FieldType(NOTIFYICONDATAW, "szTip")) / @sizeOf(WCHAR));
+    try expectEqual(296, @offsetOf(NOTIFYICONDATAW, "dwState"));
+    try expectEqual(300, @offsetOf(NOTIFYICONDATAW, "dwStateMask"));
+    try expectEqual(304, @offsetOf(NOTIFYICONDATAW, "szInfo"));
+    try expectEqual(256, @sizeOf(@FieldType(NOTIFYICONDATAW, "szInfo")) / @sizeOf(WCHAR));
+    try expectEqual(816, @offsetOf(NOTIFYICONDATAW, "u"));
+    try expectEqual(4, @sizeOf(NotifyIconTimeoutUnion));
+    try expectEqual(820, @offsetOf(NOTIFYICONDATAW, "szInfoTitle"));
+    try expectEqual(64, @sizeOf(@FieldType(NOTIFYICONDATAW, "szInfoTitle")) / @sizeOf(WCHAR));
+    try expectEqual(948, @offsetOf(NOTIFYICONDATAW, "dwInfoFlags"));
+    try expectEqual(952, @offsetOf(NOTIFYICONDATAW, "guidItem"));
+    try expectEqual(968, @offsetOf(NOTIFYICONDATAW, "hBalloonIcon"));
 }
 
 test "pathDesktopRect reads positions and sizes from the mode array" {
