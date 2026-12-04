@@ -43,12 +43,14 @@
 
     <!-- ScreenRotate keeps no state (only hotkeys and a tray icon), so an
          instance that is still running is ended before files are replaced or
-         removed. A close message cannot work: the app's only window is a
-         message-only window, which EnumWindows (used by CloseApplication to
-         find windows) never returns. TerminateProcess therefore ends the
-         process, and RebootPrompt="no" is required because the reboot prompt
-         would take precedence over terminating. Without this, the running
-         exe is locked and an upgrade or uninstall would need a restart. -->
+         removed. The app's window is a hidden top-level window, which
+         EnumWindows (used by CloseApplication to find windows) returns, so
+         CloseApplication first sends it a close message and the app exits by
+         itself. TerminateProcess stays as the fallback for an instance that
+         does not react, and RebootPrompt="no" is required because the reboot
+         prompt would take precedence over terminating. Without this, the
+         running exe is locked and an upgrade or uninstall would need a
+         restart. -->
     <util:CloseApplication Id="CloseScreenRotate" Target="ScreenRotate.exe" RebootPrompt="no" TerminateProcess="1" />
 
     <StandardDirectory Id="LocalAppDataFolder">
@@ -87,11 +89,13 @@
   <Fragment>
     <ComponentGroup Id="AutoStartEntry" Directory="INSTALLFOLDER">
       <!-- Per-user Run key: Windows starts the exe when this user signs in.
-           Uninstall (or removing the feature) deletes the value. The path is
-           built from INSTALLFOLDER, not [#ScreenRotateExe]: a file reference
-           from another component fails ICE69. -->
+           The autostart argument tells the app it was not started by the user,
+           so it shows no "ScreenRotate is running" balloon. Uninstall (or removing
+           the feature) deletes the value. The path is built from
+           INSTALLFOLDER, not [#ScreenRotateExe]: a file reference from
+           another component fails ICE69. -->
       <Component Id="AutoStartComponent" Guid="0A04C3EC-BEAE-45FC-BAB1-B7B815BDC0DF">
-        <RegistryValue Root="HKCU" Key="Software\Microsoft\Windows\CurrentVersion\Run" Name="ScreenRotate" Type="string" Value="&quot;[INSTALLFOLDER]ScreenRotate.exe&quot;" KeyPath="yes" />
+        <RegistryValue Root="HKCU" Key="Software\Microsoft\Windows\CurrentVersion\Run" Name="ScreenRotate" Type="string" Value="&quot;[INSTALLFOLDER]ScreenRotate.exe&quot; --autostart" KeyPath="yes" />
       </Component>
     </ComponentGroup>
   </Fragment>

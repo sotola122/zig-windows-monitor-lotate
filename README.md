@@ -5,7 +5,7 @@
 [![CI](https://github.com/sotola122/zig-windows-monitor-lotate/actions/workflows/ci.yml/badge.svg)](https://github.com/sotola122/zig-windows-monitor-lotate/actions/workflows/ci.yml)
 [![Release](https://img.shields.io/github/v/release/sotola122/zig-windows-monitor-lotate)](https://github.com/sotola122/zig-windows-monitor-lotate/releases/latest)
 ![Platform](https://img.shields.io/badge/platform-Windows%2011%20%7C%2010-blue)
-![Size](https://img.shields.io/badge/size-17KB-brightgreen)
+![Size](https://img.shields.io/badge/size-22KB-brightgreen)
 
 ---
 
@@ -21,7 +21,7 @@
 - **🖥️ アクティブモニター検出** — 現在操作中のモニターを自動認識
 - **🔁 CW / CCW 両対応** — 時計回り・反時計回りの両方向
 - **📟 トレイ常駐** — システムトレイで動作、右クリックメニューで終了
-- **🪶 超軽量** — メモリ使用量約 1.1MB、バイナリサイズ 17KB
+- **🪶 超軽量** — メモリ使用量約 1.1MB、バイナリサイズ 22KB
 - **🔐 署名済み** — リリースの exe と MSI はセルフサインド証明書で署名（誤検知対策）
 - **⚡ Zig 製** — ゼロ依存、C言語非依存のピュア Zig 実装
 
@@ -39,17 +39,17 @@
 
 ScreenRotate はトレイ常駐のホットキーアプリでコマンドラインから呼び出さないため、PATH は変更しません。
 
-インストールしただけではアプリは起動しません。スタートメニューから起動するか、次回のサインインを待ってください。
+インストールしただけではアプリは起動しません。スタートメニューから起動するか、次回のサインインを待ってください。スタートメニューや exe から起動すると、起動の確認として「ScreenRotate is running」の通知（バルーン）が出ます。サインイン時の自動起動では出ません（Run キーの値に `--autostart` を付けてあります）。アイコンが見当たらないときは「[アイコンが見えないとき](#アイコンが見えないとき)」を見てください。
 
 自動起動を使わない場合は、インストール時にプロパティを指定します。
 
 ```powershell
-msiexec /i ScreenRotate-v1.1.1-x64.msi AUTOSTART=0
+msiexec /i ScreenRotate-v1.1.2-x64.msi AUTOSTART=0
 ```
 
 `/qn` を付けるとサイレントインストールになります。自動起動の設定は新しいバージョンへ引き継がれないため、アップグレード時も `AUTOSTART=0` を指定してください。
 
-新しい MSI をインストールすると、古いバージョンが置き換わります（アップグレード）。実行中の `ScreenRotate.exe` は、アップグレードとアンインストールのときにインストーラーが終了させます。ScreenRotate は設定や状態を保存せず、ウィンドウもメッセージ専用ウィンドウだけなので、終了メッセージを送る方法は使えません。プロセスを終了させるため、トレイにアイコンが残って見える場合はマウスを重ねると消えます。
+新しい MSI をインストールすると、古いバージョンが置き換わります（アップグレード）。実行中の `ScreenRotate.exe` は、アップグレードとアンインストールのときにインストーラーが終了させます。ScreenRotate は設定や状態を保存せず、ウィンドウも画面に表示しない隠しウィンドウだけです。インストーラーはまずこの隠しウィンドウへ終了メッセージを送り、アプリは自分で終了します。応答しない場合に限り、プロセスを強制終了します（`TerminateProcess`）。強制終了したときにトレイにアイコンが残って見える場合は、マウスを重ねると消えます。
 
 アンインストールは「設定 > アプリ > インストールされているアプリ」から行います。発行元は `sotola122` と表示され、自動起動の登録も削除されます。
 
@@ -59,7 +59,7 @@ v1.0.0 の exe を `shell:startup` のショートカットで自動起動して
 
 1. [最新リリース](https://github.com/sotola122/zig-windows-monitor-lotate/releases/latest) から `ScreenRotate-v<バージョン>-x64.exe` をダウンロード
 2. 任意のフォルダに配置して実行（初回のみセキュリティ警告が出る場合があります）
-3. システムトレイにアイコンが表示されれば完了。終了はアイコンの右クリックメニューの `Exit`
+3. 起動すると「ScreenRotate is running」の通知が出て、システムトレイにアイコンが表示されます（見当たらないときは「[アイコンが見えないとき](#アイコンが見えないとき)」）。終了はアイコンの右クリックメニューの `Exit`
 
 自動起動したい場合は、`Win + R` で `shell:startup` を開き、`ScreenRotate.exe` のショートカットを置いてください。MSI を使えば自動起動も含めて設定されます。
 
@@ -89,7 +89,7 @@ Import-Certificate -FilePath ScreenRotate-codesign.cer -CertStoreLocation Cert:\
 署名の確認は次のとおりです。
 
 ```powershell
-Get-AuthenticodeSignature .\ScreenRotate-v1.1.1-x64.msi | Format-List Status, StatusMessage, SignerCertificate
+Get-AuthenticodeSignature .\ScreenRotate-v1.1.2-x64.msi | Format-List Status, StatusMessage, SignerCertificate
 ```
 
 上のストアに証明書がない場合、`Status` は `UnknownError`（チェーンが信頼されたルートに届かない）になります。署名者の拇印が `ScreenRotate-codesign.cer.txt` の SHA-1 と一致することを確認してください。
@@ -99,7 +99,7 @@ Get-AuthenticodeSignature .\ScreenRotate-v1.1.1-x64.msi | Format-List Status, St
 リリースの `SHA256SUMS` に、各ファイルの SHA-256 が書かれています。ダウンロードしたファイルと同じフォルダで確認します。
 
 ```powershell
-Get-FileHash .\ScreenRotate-v1.1.1-x64.msi -Algorithm SHA256
+Get-FileHash .\ScreenRotate-v1.1.2-x64.msi -Algorithm SHA256
 ```
 
 出力を `SHA256SUMS` の該当行と比べてください。Linux や macOS では `sha256sum --check --ignore-missing SHA256SUMS` が使えます。
@@ -107,8 +107,8 @@ Get-FileHash .\ScreenRotate-v1.1.1-x64.msi -Algorithm SHA256
 リポジトリが公開されている間は、MSI と exe に GitHub Actions のビルド来歴の証明（attestation）も付きます。GitHub は個人アカウントの private リポジトリでは attestation を作らないので、private の間に作ったリリースには付きません（`SHA256SUMS` と署名で確認してください）。付いているリリースでは、[GitHub CLI](https://cli.github.com/) で、そのファイルがこのリポジトリのリリースワークフローで作られたことを確認できます。
 
 ```powershell
-gh attestation verify .\ScreenRotate-v1.1.1-x64.msi --repo sotola122/zig-windows-monitor-lotate
-gh attestation verify .\ScreenRotate-v1.1.1-x64.exe --repo sotola122/zig-windows-monitor-lotate
+gh attestation verify .\ScreenRotate-v1.1.2-x64.msi --repo sotola122/zig-windows-monitor-lotate
+gh attestation verify .\ScreenRotate-v1.1.2-x64.exe --repo sotola122/zig-windows-monitor-lotate
 ```
 
 ### リリースの内容
@@ -135,7 +135,7 @@ CI は push と Pull Request のたびに、署名していない MSI などを�
 
 ### ホットキーを登録できないとき
 
-ScreenRotate は 1 ユーザーにつき 1 つだけ動きます。すでに動いているときに起動すると「ScreenRotate is already running」と表示して終了します。
+ScreenRotate は 1 ユーザーにつき 1 つだけ動きます。すでに動いているときにもう一度起動すると、動いている方が「ScreenRotate is running」の通知をもう一度出し、2 つ目は何も表示せずに終了します（動いている方のウィンドウが見つからないときだけ「ScreenRotate is already running」と表示します）。
 
 起動時に「Ctrl+Alt+Left and Ctrl+Alt+Right are already used by another program」と表示されて終了する場合は、別のプログラムがこのホットキーを使っています。よくある原因は次の 2 つです。
 
@@ -143,6 +143,17 @@ ScreenRotate は 1 ユーザーにつき 1 つだけ動きます。すでに動�
 - グラフィックドライバーの回転用ホットキー。Intel のドライバーは同じ `Ctrl` + `Alt` + 矢印キーを使います。Intel Graphics Command Center の「システム > ホットキー」でオフにしてください。
 
 片方のホットキーだけが使われているときは、警告を出して、もう片方だけで動きます。
+
+### アイコンが見えないとき
+
+ScreenRotate が動いていても、Windows 11 は新しい通知領域のアイコンを、タスクバー右端の `^` を押すと開く隠れたアイコンの領域（オーバーフロー）に入れます。画面には何も出ないため、起動していないように見えることがあります。
+
+- `^` を押して、ScreenRotate のアイコンを探してください。
+- 常にタスクバーへ表示するには、「設定 > 個人用設定 > タスク バー > その他のシステム トレイ アイコン」で `ScreenRotate` をオンにします。
+- スタートメニューや exe から起動したときは「ScreenRotate is running」の通知が出ます。通知が出たら動作しています。もう一度起動すると、同じ通知をもう一度出します。
+- アイコンを右クリックするとメニューが開きます。先頭に `ScreenRotate v<バージョン>` とホットキー（`Ctrl+Alt+Right / Ctrl+Alt+Left`）が灰色で表示され、`Exit` で終了します。
+- サインイン直後などシェルの準備ができていないときは、2 秒ごとに最大 2 分間、アイコンの追加をやり直します。Explorer を再起動したときも、アイコンを自分で追加し直します。
+- 通知が出ないときは、Windows の集中モード（応答不可）や、設定の通知が `ScreenRotate` でオフになっていないか確認してください。
 
 ---
 
@@ -161,7 +172,8 @@ ScreenRotate は 1 ユーザーにつき 1 つだけ動きます。すでに動�
    - 必要に応じてモニター列挙＋全パス構成の再計算を実行
 
 3. **トレイ常駐**
-   - メッセージオンリーウィンドウでリソース最小化
+   - 画面に表示しない隠しトップレベルウィンドウで動作（`TaskbarCreated` を受け取り、Explorer の再起動後にアイコンを戻す。インストーラーの終了メッセージも受け取る）
+   - 起動時の通知（バルーン）と、2 回目の起動からの再表示要求は登録メッセージ `ScreenRotate.ShowRunning` で伝える
    - スタックサイズ 128KB、メモリ使用量約 1.1MB
 
 ---

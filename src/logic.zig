@@ -134,6 +134,66 @@ pub fn hotkeyOutcome(err_cw: u32, err_ccw: u32) HotkeyOutcome {
     return .none_other;
 }
 
+// ── Startup ────────────────────────────────────────────────────
+// Not modelled in Lean: no orientation or monitor decision depends on them.
+
+/// Argument the MSI puts on the Run value: start from sign-in without the
+/// "ScreenRotate is running" balloon.
+pub const autostart_flag = "--autostart";
+
+fn isBlank(c: u16) bool {
+    return c == ' ' or c == '\t';
+}
+
+/// True when `flag` is one of the arguments in `cmdline`, the whole string
+/// `GetCommandLineW` returns. The program name (argv[0]) is skipped first: up
+/// to the closing quote when quoted, else up to the first blank, so a path
+/// with spaces cannot match. Arguments split at blanks outside quotes and
+/// quotes are dropped; there are no backslash escapes. Other arguments are
+/// ignored.
+pub fn hasArg(cmdline: []const u16, comptime flag: []const u8) bool {
+    var i: usize = 0;
+    if (i < cmdline.len and cmdline[i] == '"') {
+        i += 1;
+        while (i < cmdline.len and cmdline[i] != '"') i += 1;
+        if (i < cmdline.len) i += 1;
+    } else {
+        while (i < cmdline.len and !isBlank(cmdline[i])) i += 1;
+    }
+    while (true) {
+        while (i < cmdline.len and isBlank(cmdline[i])) i += 1;
+        if (i >= cmdline.len) return false;
+        var n: usize = 0; // characters of this argument so far, while they spell `flag`
+        var equal = true;
+        var quoted = false;
+        while (i < cmdline.len and (quoted or !isBlank(cmdline[i]))) : (i += 1) {
+            const c = cmdline[i];
+            if (c == '"') {
+                quoted = !quoted;
+                continue;
+            }
+            if (equal and n < flag.len and c == flag[n]) {
+                n += 1;
+            } else {
+                equal = false;
+            }
+        }
+        if (equal and n == flag.len) return true;
+    }
+}
+
+/// While the shell refuses `Shell_NotifyIconW(NIM_ADD)` (not ready at
+/// sign-in), the add is retried every `tray_retry_interval_ms` for up to
+/// `tray_retry_window_ms`.
+pub const tray_retry_interval_ms: u32 = 2000;
+pub const tray_retry_window_ms: u32 = 120_000;
+pub const tray_retry_max_attempts: u32 = tray_retry_window_ms / tray_retry_interval_ms;
+
+/// Whether to keep retrying after `attempts_done` failed retries.
+pub fn trayRetryAgain(attempts_done: u32) bool {
+    return attempts_done < tray_retry_max_attempts;
+}
+
 // ── Geometry ───────────────────────────────────────────────────
 
 /// Virtual-desktop point. `i64` so that no sum of two 32-bit Win32 values can
@@ -344,6 +404,51 @@ test "hotkeyOutcome" {
     try testing.expectEqual(HotkeyOutcome.none_taken, hotkeyOutcome(taken, taken));
     try testing.expectEqual(HotkeyOutcome.none_taken, hotkeyOutcome(5, taken));
     try testing.expectEqual(HotkeyOutcome.none_other, hotkeyOutcome(5, 87));
+}
+
+const wide = std.unicode.utf8ToUtf16LeStringLiteral;
+
+test "hasArg finds the autostart flag after a quoted exe path with spaces" {
+    try testing.expect(hasArg(wide("\"C:\\Users\\A B\\AppData\\Local\\Programs\\ScreenRotate\\ScreenRotate.exe\" --autostart"), autostart_flag));
+    try testing.expect(hasArg(wide("\"C:\\Program Files\\ScreenRotate.exe\" --autostart"), autostart_flag));
+}
+
+test "hasArg: unquoted exe path, extra blanks, tabs, flag among other arguments" {
+    try testing.expect(hasArg(wide("ScreenRotate.exe --autostart"), autostart_flag));
+    try testing.expect(hasArg(wide("ScreenRotate.exe     --autostart   "), autostart_flag));
+    try testing.expect(hasArg(wide("ScreenRotate.exe\t--autostart"), autostart_flag));
+    try testing.expect(hasArg(wide("\"C:\\a b\\ScreenRotate.exe\"   --foo   --autostart --bar"), autostart_flag));
+    try testing.expect(hasArg(wide("ScreenRotate.exe --foo \"bar baz\" --autostart"), autostart_flag));
+    try testing.expect(hasArg(wide("ScreenRotate.exe \"--autostart\""), autostart_flag));
+}
+
+test "hasArg: no flag" {
+    try testing.expect(!hasArg(wide(""), autostart_flag));
+    try testing.expect(!hasArg(wide("ScreenRotate.exe"), autostart_flag));
+    try testing.expect(!hasArg(wide("\"C:\\a b\\ScreenRotate.exe\""), autostart_flag));
+    try testing.expect(!hasArg(wide("\"C:\\a b\\ScreenRotate.exe\"   "), autostart_flag));
+    // Other arguments are ignored.
+    try testing.expect(!hasArg(wide("ScreenRotate.exe --other"), autostart_flag));
+    // Whole arguments only: no prefix, suffix or substring match.
+    try testing.expect(!hasArg(wide("ScreenRotate.exe --autostar"), autostart_flag));
+    try testing.expect(!hasArg(wide("ScreenRotate.exe --autostart2"), autostart_flag));
+    try testing.expect(!hasArg(wide("ScreenRotate.exe x--autostart"), autostart_flag));
+    try testing.expect(!hasArg(wide("ScreenRotate.exe --autostart=1"), autostart_flag));
+    try testing.expect(!hasArg(wide("ScreenRotate.exe \"--autostart other\""), autostart_flag));
+}
+
+test "hasArg never takes the program name for an argument" {
+    try testing.expect(!hasArg(wide("--autostart"), autostart_flag));
+    try testing.expect(!hasArg(wide("\"--autostart\""), autostart_flag));
+    try testing.expect(!hasArg(wide("\"C:\\x\\--autostart\" "), autostart_flag));
+}
+
+test "tray retry: every 2 s for 2 minutes" {
+    try testing.expectEqual(@as(u32, 60), tray_retry_max_attempts);
+    try testing.expect(trayRetryAgain(0));
+    try testing.expect(trayRetryAgain(tray_retry_max_attempts - 1));
+    try testing.expect(!trayRetryAgain(tray_retry_max_attempts));
+    try testing.expect(!trayRetryAgain(std.math.maxInt(u32)));
 }
 
 test "windowCenter" {

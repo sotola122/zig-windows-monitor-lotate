@@ -1,6 +1,6 @@
 # AGENTS.md
 
-`ScreenRotate` is a Windows tray utility (one ~18 KB exe, `subsystem = .Windows`) that rotates the monitor under the foreground window with Ctrl+Alt+Right (clockwise) and Ctrl+Alt+Left (counter-clockwise).
+`ScreenRotate` is a Windows tray utility (one ~22 KB exe, `subsystem = .Windows`) that rotates the monitor under the foreground window with Ctrl+Alt+Right (clockwise) and Ctrl+Alt+Left (counter-clockwise).
 
 ## Build prerequisites
 
@@ -24,7 +24,7 @@ If you touched `formal/`, also run `cd formal && lake build && lake exe vectors`
 ## Layout and conventions
 
 - `src/main.zig`: all Win32 code (window, tray icon, hotkeys, `SetDisplayConfig` and the `ChangeDisplaySettingsExW` fallback). It reads state from the OS, calls `logic.zig`, and writes the answer back. Keep decisions out of it.
-- `src/logic.zig`: the pure decisions (next orientation, `DMDO_*` and `DISPLAYCONFIG_ROTATION` mapping, width/height swap, hotkey id to direction, window center, which path holds the point). No Win32 imports, no allocation. Its unit tests live in the same file.
+- `src/logic.zig`: the pure decisions (next orientation, `DMDO_*` and `DISPLAYCONFIG_ROTATION` mapping, width/height swap, hotkey id to direction, window center, which path holds the point, the `--autostart` command-line check, the tray retry limit). No Win32 imports, no allocation. Its unit tests live in the same file. The startup helpers (`hasArg`, tray retry) have no Lean model.
 - `src/lean_vectors.zig`: replays `formal/vectors/*.json` against `logic.zig`. `src/test_logic.zig` is the root of `zig build test-logic`.
 - `build.zig.zon` `.version` is the only place the version is written down. `build.zig` reads it into `build_options`, which `main.zig` uses for the tooltip and window title. Everything else that carries a version (`resources/app.rc`, the MSI) is checked against it in CI.
 - `resources/app.rc` holds the icon and VERSIONINFO. `installer/` holds the MSI definition; see Releases.
@@ -36,6 +36,9 @@ If you touched `formal/`, also run `cd formal && lake build && lake exe vectors`
 - The fallback path always swaps `pels_width` and `pels_height`: every step is a quarter turn.
 - Monitor selection: a path's rectangle is its source mode position plus the target mode's active size (the source mode's size when the path has no target mode). The first active path whose rectangle contains the center of the foreground window wins; left and top are inclusive, right and bottom exclusive. With no match, or no foreground window (the point is then (0,0)), path 0 is used even if it is not active.
 - `DISPLAYCONFIG_SOURCE_MODE.position` is a `POINTL` and can be negative (a monitor left of or above the primary one). Never read it as unsigned.
+- The app's window is a hidden top-level window (`WS_POPUP`, `WS_EX_TOOLWINDOW`, never shown). Do not make it message-only again: a message-only window never receives the broadcast `TaskbarCreated` (the icon would not come back after an Explorer restart) and `EnumWindows` does not return it, so `util:CloseApplication` could not send it a close message.
+- The tray icon uses the full 976-byte (x64) `NOTIFYICONDATAW` and stays on the default version 0 (no `NIM_SETVERSION`/`NOTIFYICON_VERSION_4`), so the callback `lParam` is the plain mouse message. If `NIM_ADD` fails (the shell is not ready at sign-in), `WM_TIMER` retries every 2 s for 2 minutes (`logic.tray_retry_*`); `TaskbarCreated` adds the icon again and restarts the retries.
+- Windows 11 puts new tray icons in the overflow, so a start by the user (command line without `--autostart`) shows a balloon (`NIF_INFO`, "ScreenRotate is running"), as soon as the icon exists. The MSI Run value passes `--autostart`, which suppresses it. A second launch posts the registered message `ScreenRotate.ShowRunning` to the running instance's window (`FindWindowW` on the class name) to show the balloon again and exits without a dialog; the "already running" MessageBox only appears when that window cannot be found.
 
 ## Formal verification
 
@@ -53,5 +56,5 @@ Releases are cut from the version in `build.zig.zon`, so bump it first and keep 
 - A tag push builds ReleaseSmall and Debug, signs the exe and the MSI, attests the exe and MSI (`gh attestation verify`) when the repository is public (GitHub refuses attestations for user-owned private repositories, so the `attest` job is skipped while it is private), and creates a **draft** GitHub release. It never publishes. The assets are `ScreenRotate-v<version>-x64.msi`, `ScreenRotate-v<version>-x64.exe`, `ScreenRotate-v<version>-x64-debug.zip` (Debug exe and pdb, unsigned), `ScreenRotate-codesign.cer`, `ScreenRotate-codesign.cer.txt`, `SHA256SUMS` and `LICENSE`.
 - Signing uses the repository secrets `WINDOWS_SIGN_PFX_BASE64` (the PFX, base64) and `WINDOWS_SIGN_PFX_PASSWORD`. Only `.github/scripts/sign.ps1` touches them; it writes the PFX to a temp file and deletes it. Never commit a PFX or any private key (`*.pfx` is in `.gitignore`); `ci.yml` signs throwaway copies with an ephemeral certificate so the signing script is exercised on every run.
 - Never change `UpgradeCode` in `installer/ScreenRotate.wxs`: a new value turns every later MSI into a different product and upgrades stop replacing old installs. The MSI version is passed in as `-d Version=` from `build.zig.zon` by `build-msi.ps1`; do not write it in the `.wxs`.
-- The MSI is per-user (no admin, `%LOCALAPPDATA%\Programs\ScreenRotate`) and registers `HKCU\...\Run` through the `AutoStart` feature (on by default, `AUTOSTART=0` turns it off). A running `ScreenRotate.exe` is ended by `util:CloseApplication` with `TerminateProcess`: the app's only window is message-only, which the close-message path (`EnumWindows`) cannot reach.
+- The MSI is per-user (no admin, `%LOCALAPPDATA%\Programs\ScreenRotate`) and registers `HKCU\...\Run` (with `--autostart`) through the `AutoStart` feature (on by default, `AUTOSTART=0` turns it off). A running `ScreenRotate.exe` is ended by `util:CloseApplication`: its close message reaches the hidden window (`WM_CLOSE` destroys it and the app exits), and `TerminateProcess` is the fallback.
 - Zig and WiX versions are pinned by hand (`.github/actions/setup-zig` with the archive SHA-256 values, `.github/actions/build-msi` with WiX and `WixToolset.Util.wixext` 5.0.2). Dependabot only updates the GitHub Actions; there is no Zig ecosystem.
