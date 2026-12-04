@@ -87,9 +87,11 @@
   <Fragment>
     <ComponentGroup Id="AutoStartEntry" Directory="INSTALLFOLDER">
       <!-- Per-user Run key: Windows starts the exe when this user signs in.
-           Uninstall (or removing the feature) deletes the value. -->
+           Uninstall (or removing the feature) deletes the value. The path is
+           built from INSTALLFOLDER, not [#ScreenRotateExe]: a file reference
+           from another component fails ICE69. -->
       <Component Id="AutoStartComponent" Guid="0A04C3EC-BEAE-45FC-BAB1-B7B815BDC0DF">
-        <RegistryValue Root="HKCU" Key="Software\Microsoft\Windows\CurrentVersion\Run" Name="ScreenRotate" Type="string" Value="&quot;[#ScreenRotateExe]&quot;" KeyPath="yes" />
+        <RegistryValue Root="HKCU" Key="Software\Microsoft\Windows\CurrentVersion\Run" Name="ScreenRotate" Type="string" Value="&quot;[INSTALLFOLDER]ScreenRotate.exe&quot;" KeyPath="yes" />
       </Component>
     </ComponentGroup>
   </Fragment>
