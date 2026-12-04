@@ -44,7 +44,7 @@ ScreenRotate はトレイ常駐のホットキーアプリでコマンドライ�
 自動起動を使わない場合は、インストール時にプロパティを指定します。
 
 ```powershell
-msiexec /i ScreenRotate-v1.1.2-x64.msi AUTOSTART=0
+msiexec /i ScreenRotate-v1.1.3-x64.msi AUTOSTART=0
 ```
 
 `/qn` を付けるとサイレントインストールになります。自動起動の設定は新しいバージョンへ引き継がれないため、アップグレード時も `AUTOSTART=0` を指定してください。
@@ -89,7 +89,7 @@ Import-Certificate -FilePath ScreenRotate-codesign.cer -CertStoreLocation Cert:\
 署名の確認は次のとおりです。
 
 ```powershell
-Get-AuthenticodeSignature .\ScreenRotate-v1.1.2-x64.msi | Format-List Status, StatusMessage, SignerCertificate
+Get-AuthenticodeSignature .\ScreenRotate-v1.1.3-x64.msi | Format-List Status, StatusMessage, SignerCertificate
 ```
 
 上のストアに証明書がない場合、`Status` は `UnknownError`（チェーンが信頼されたルートに届かない）になります。署名者の拇印が `ScreenRotate-codesign.cer.txt` の SHA-1 と一致することを確認してください。
@@ -99,7 +99,7 @@ Get-AuthenticodeSignature .\ScreenRotate-v1.1.2-x64.msi | Format-List Status, St
 リリースの `SHA256SUMS` に、各ファイルの SHA-256 が書かれています。ダウンロードしたファイルと同じフォルダで確認します。
 
 ```powershell
-Get-FileHash .\ScreenRotate-v1.1.2-x64.msi -Algorithm SHA256
+Get-FileHash .\ScreenRotate-v1.1.3-x64.msi -Algorithm SHA256
 ```
 
 出力を `SHA256SUMS` の該当行と比べてください。Linux や macOS では `sha256sum --check --ignore-missing SHA256SUMS` が使えます。
@@ -107,8 +107,8 @@ Get-FileHash .\ScreenRotate-v1.1.2-x64.msi -Algorithm SHA256
 リポジトリが公開されている間は、MSI と exe に GitHub Actions のビルド来歴の証明（attestation）も付きます。GitHub は個人アカウントの private リポジトリでは attestation を作らないので、private の間に作ったリリースには付きません（`SHA256SUMS` と署名で確認してください）。付いているリリースでは、[GitHub CLI](https://cli.github.com/) で、そのファイルがこのリポジトリのリリースワークフローで作られたことを確認できます。
 
 ```powershell
-gh attestation verify .\ScreenRotate-v1.1.2-x64.msi --repo sotola122/zig-windows-monitor-lotate
-gh attestation verify .\ScreenRotate-v1.1.2-x64.exe --repo sotola122/zig-windows-monitor-lotate
+gh attestation verify .\ScreenRotate-v1.1.3-x64.msi --repo sotola122/zig-windows-monitor-lotate
+gh attestation verify .\ScreenRotate-v1.1.3-x64.exe --repo sotola122/zig-windows-monitor-lotate
 ```
 
 ### リリースの内容
@@ -193,16 +193,18 @@ git clone git@github.com:sotola122/zig-windows-monitor-lotate.git
 cd zig-windows-monitor-lotate
 
 # ReleaseSmall ビルド（推奨）
-zig build -Dtarget=x86_64-windows -Doptimize=ReleaseSmall
+zig build -Doptimize=ReleaseSmall
 
 # Debug ビルド（ログ出力付き）
-zig build -Dtarget=x86_64-windows -Doptimize=Debug
+zig build -Doptimize=Debug
 
 # 実行ファイル
 ./zig-out/bin/ScreenRotate.exe
 ```
 
 バージョンは `build.zig.zon` の `.version` だけに書かれています。トレイアイコンのツールチップとウィンドウ名はビルド時にここから読み込まれます。
+
+exe はどのマシンでビルドしても x86-64 Windows の baseline CPU（SSE2 まで）向けになります（`build.zig` で固定）。ビルドしたマシンの CPU 向けにすると、その CPU にしかない命令が入り、ほかの PC では起動直後に `0xC000001D`（不正な命令）で落ちます。v1.1.0〜v1.1.2 はこれで AVX-512 の命令を含んでいました。CI と release workflow は `.github/scripts/check-cpu-baseline.sh` で、baseline を超える命令がないことを確かめます。
 
 | モード | バイナリサイズ | ログ出力 | 用途 |
 |-------|--------------|---------|------|

@@ -121,10 +121,20 @@ jobs:
     permissions:
       contents: write
     steps:
+      - uses: actions/checkout@v7
       - uses: actions/download-artifact@v8
         with:
           name: release-assets
           path: assets
+      # v1.1.0-v1.1.2 shipped AVX-512 code and crashed on most CPUs; never again.
+      - name: Baseline CPU instructions only
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          mkdir -p debug-check
+          unzip -q -o "assets/ScreenRotate-$TAG-x64-debug.zip" -d debug-check
+          .github/scripts/check-cpu-baseline.sh "assets/ScreenRotate-$TAG-x64.exe" $(find debug-check -name '*.exe')
       - name: Create draft release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}

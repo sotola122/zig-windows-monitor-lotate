@@ -1,6 +1,7 @@
 const std = @import("std");
 
 pub fn build(b: *std.Build) void {
+    // Tests follow -Dtarget (native by default).
     const target = b.standardTargetOptions(.{});
     const optimize = b.standardOptimizeOption(.{});
 
@@ -8,10 +9,21 @@ pub fn build(b: *std.Build) void {
     const options = b.addOptions();
     options.addOption([]const u8, "version", manifestVersion(b));
 
+    // The exe is always x86-64 Windows for the baseline CPU, never the build
+    // machine's CPU: a native build on a GitHub runner used AVX-512, and the
+    // released v1.1.0-v1.1.2 crashed at start with 0xC000001D (illegal
+    // instruction) on CPUs without it.
+    const exe_target = b.resolveTargetQuery(.{
+        .cpu_arch = .x86_64,
+        .os_tag = .windows,
+        .abi = .gnu,
+        .cpu_model = .baseline,
+    });
+
     const exe = b.addExecutable(.{
         .name = "ScreenRotate",
         .root_source_file = b.path("src/main.zig"),
-        .target = target,
+        .target = exe_target,
         .optimize = optimize,
     });
     exe.root_module.addOptions("build_options", options);

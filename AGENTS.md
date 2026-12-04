@@ -13,11 +13,14 @@
 ```sh
 zig fmt --check build.zig src
 zig build test-logic
-zig build -Dtarget=x86_64-windows -Doptimize=ReleaseSmall
+zig build -Doptimize=ReleaseSmall
+.github/scripts/check-cpu-baseline.sh zig-out/bin/ScreenRotate.exe
 zig build test-compile -Dtarget=x86_64-windows   # compile check from Linux; on Windows run `zig build test`
 ```
 
 `zig build test-logic` runs natively on any host whatever `-Dtarget` says. `zig build test` adds the Win32 struct layout checks in `src/main.zig` and has to run on Windows. `zig build fuzz-logic --fuzz` fuzzes the monitor selection until stopped.
+
+The exe target is fixed in `build.zig` to x86_64-windows-gnu with the baseline CPU; `-Dtarget` only affects the tests. Never build the exe for the native CPU: v1.1.0-v1.1.2 were built on a GitHub runner, contained AVX-512 and crashed with 0xC000001D on users' CPUs. `check-cpu-baseline.sh` (objdump) guards CI and every release.
 
 If you touched `formal/`, also run `cd formal && lake build && lake exe vectors` and check that `git diff --exit-code formal/vectors` is clean.
 

@@ -35,8 +35,11 @@ jobs:
       # Compile check of the Win32 tests; they run on the Windows job.
       - name: Compile the Windows tests
         run: zig build test-compile -Dtarget=x86_64-windows
+      # build.zig pins the exe to x86_64-windows for the baseline CPU, so no -Dtarget is needed.
       - name: Cross build for Windows (ReleaseSmall)
-        run: zig build -Dtarget=x86_64-windows -Doptimize=ReleaseSmall
+        run: zig build -Doptimize=ReleaseSmall
+      - name: Baseline CPU instructions only
+        run: .github/scripts/check-cpu-baseline.sh zig-out/bin/ScreenRotate.exe
 
   windows:
     name: tests, build, MSI (windows)
@@ -78,3 +81,18 @@ jobs:
             dist/
             dist-debug/
           if-no-files-found: error
+
+  # The binaries the Windows job built natively must not use the runner's CPU features.
+  cpu-baseline:
+    name: baseline CPU check of the Windows build (ubuntu)
+    needs: [windows]
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with:
+          name: ScreenRotate-windows-x64
+          path: built
+      - name: Baseline CPU instructions only
+        run: .github/scripts/check-cpu-baseline.sh built/dist/ScreenRotate.exe built/dist-debug/ScreenRotate.exe
