@@ -1,5 +1,10 @@
 const std = @import("std");
 const win = std.os.windows;
+const logic = @import("logic.zig");
+const build_options = @import("build_options");
+
+/// Window title and tray tooltip; the version comes from build.zig.zon.
+const app_title = "ScreenRotate v" ++ build_options.version;
 
 const winapi_cc = std.builtin.CallingConvention.winapi;
 
@@ -29,10 +34,6 @@ const LPMSG = *MSG;
 const WNDPROC = *const fn (HWND, UINT, WPARAM, LPARAM) callconv(winapi_cc) LRESULT;
 
 // ── Win32 constants ────────────────────────────────────────────
-const DMDO_DEFAULT: DWORD = 0;
-const DMDO_90: DWORD = 1;
-const DMDO_180: DWORD = 2;
-const DMDO_270: DWORD = 3;
 const DM_ORIENTATION: DWORD = 0x00000001;
 const DM_DISPLAYORIENTATION: DWORD = 0x00000080;
 const DM_BITSPERPEL: DWORD = 0x00040000;
@@ -53,13 +54,6 @@ const QDC_ONLY_ACTIVE_PATHS: UINT32 = 2;
 const SDC_APPLY: UINT32 = 0x00000080;
 const SDC_USE_SUPPLIED_DISPLAY_CONFIG: UINT32 = 0x00000020;
 const SDC_ALLOW_CHANGES: UINT32 = 0x00000400;
-const DISPLAYCONFIG_PATH_ACTIVE: UINT32 = 0x00000001;
-
-// DISPLAYCONFIG_ROTATION
-const DISPLAYCONFIG_ROTATION_IDENTITY: UINT32 = 1;
-const DISPLAYCONFIG_ROTATION_ROTATE90: UINT32 = 2;
-const DISPLAYCONFIG_ROTATION_ROTATE180: UINT32 = 3;
-const DISPLAYCONFIG_ROTATION_ROTATE270: UINT32 = 4;
 
 // ── Window messages ────────────────────────────────────────────
 const WM_CREATE = 0x0001;
@@ -119,11 +113,6 @@ const FILE_ATTRIBUTE_NORMAL = 0x00000080;
 const INVALID_HANDLE_VALUE = @as(HANDLE, @ptrFromInt(~@as(usize, 0)));
 const HANDLE = *anyopaque;
 
-const HOTKEY_IDS = struct {
-    const CW_RIGHT = 1;
-    const CCW_LEFT = 2;
-};
-
 // ── Wide string comptime builder ───────────────────────────────
 fn W(comptime s: []const u8) type {
     return struct {
@@ -141,15 +130,20 @@ fn W(comptime s: []const u8) type {
 const POINTL = extern struct { x: LONG, y: LONG };
 
 const DevModeDisplay = extern struct {
-    position: POINTL,                        // 0:  8 bytes
-    display_orientation: DWORD,              // 8:  4 bytes
-    display_fixed_output: DWORD,             // 12: 4 bytes
+    position: POINTL, // 0:  8 bytes
+    display_orientation: DWORD, // 8:  4 bytes
+    display_fixed_output: DWORD, // 12: 4 bytes
 };
 
 const DevModePrinter = extern struct {
-    orientation: SHORT,   paper_size: SHORT,   paper_length: SHORT,
-    paper_width: SHORT,   scale: SHORT,        copies: SHORT,
-    default_source: SHORT, print_quality: SHORT,
+    orientation: SHORT,
+    paper_size: SHORT,
+    paper_length: SHORT,
+    paper_width: SHORT,
+    scale: SHORT,
+    copies: SHORT,
+    default_source: SHORT,
+    print_quality: SHORT,
 };
 
 const DevModeUnion = extern union {
@@ -160,41 +154,49 @@ const DevModeUnion = extern union {
 /// Exact match of Windows DEVMODEW (x64).
 /// Field order and types verified against Windows SDK `<wingdi.h>`.
 const DEVMODEW = extern struct {
-    device_name: [32]WCHAR,                  // 0:   64
-    spec_version: WORD,                      // 64:  2
-    driver_version: WORD,                    // 66:  2
-    size: WORD,                              // 68:  2
-    driver_extra: WORD,                      // 70:  2
-    fields: DWORD,                           // 72:  4
-    u: DevModeUnion,                         // 76: 16
-    color: SHORT,                            // 92:  2
-    duplex: SHORT,                           // 94:  2
-    y_resolution: SHORT,                     // 96:  2
-    tt_option: SHORT,                        // 98:  2
-    collate: SHORT,                          // 100: 2
-    form_name: [32]WCHAR,                    // 102: 64
-    log_pixels: WORD,                        // 166: 2
-    bits_per_pel: DWORD,                     // 168: 4
-    pels_width: DWORD,                       // 172: 4
-    pels_height: DWORD,                      // 176: 4
-    display_flags: DWORD,                    // 180: 4
-    display_frequency: DWORD,                // 184: 4
-    icm_method: DWORD,                       // 188: 4
-    icm_intent: DWORD,                       // 192: 4
-    media_type: DWORD,                       // 196: 4
-    dither_type: DWORD,                      // 200: 4
-    reserved1: DWORD,                        // 204: 4
-    reserved2: DWORD,                        // 208: 4
-    panning_width: DWORD,                    // 212: 4
-    panning_height: DWORD,                   // 216: 4
+    device_name: [32]WCHAR, // 0:   64
+    spec_version: WORD, // 64:  2
+    driver_version: WORD, // 66:  2
+    size: WORD, // 68:  2
+    driver_extra: WORD, // 70:  2
+    fields: DWORD, // 72:  4
+    u: DevModeUnion, // 76: 16
+    color: SHORT, // 92:  2
+    duplex: SHORT, // 94:  2
+    y_resolution: SHORT, // 96:  2
+    tt_option: SHORT, // 98:  2
+    collate: SHORT, // 100: 2
+    form_name: [32]WCHAR, // 102: 64
+    log_pixels: WORD, // 166: 2
+    bits_per_pel: DWORD, // 168: 4
+    pels_width: DWORD, // 172: 4
+    pels_height: DWORD, // 176: 4
+    display_flags: DWORD, // 180: 4
+    display_frequency: DWORD, // 184: 4
+    icm_method: DWORD, // 188: 4
+    icm_intent: DWORD, // 192: 4
+    media_type: DWORD, // 196: 4
+    dither_type: DWORD, // 200: 4
+    reserved1: DWORD, // 204: 4
+    reserved2: DWORD, // 208: 4
+    panning_width: DWORD, // 212: 4
+    panning_height: DWORD, // 216: 4
     // Total: 220 bytes
 };
 
 const WNDCLASSEXW = extern struct {
-    cbSize: UINT, style: UINT, lpfnWndProc: WNDPROC,
-    cbClsExtra: i32, cbWndExtra: i32, hInstance: HINSTANCE,
-    hIcon: ?HICON, hCursor: ?HCURSOR, hbrBackground: ?HBRUSH,
-    lpszMenuName: ?LPCWSTR, lpszClassName: LPCWSTR, hIconSm: ?HICON,
+    cbSize: UINT,
+    style: UINT,
+    lpfnWndProc: WNDPROC,
+    cbClsExtra: i32,
+    cbWndExtra: i32,
+    hInstance: HINSTANCE,
+    hIcon: ?HICON,
+    hCursor: ?HCURSOR,
+    hbrBackground: ?HBRUSH,
+    lpszMenuName: ?LPCWSTR,
+    lpszClassName: LPCWSTR,
+    hIconSm: ?HICON,
 };
 
 // ── Tray icon notification data structure ─────────────────────
@@ -213,8 +215,13 @@ const POINT = extern struct { x: LONG, y: LONG };
 const RECT = extern struct { left: LONG, top: LONG, right: LONG, bottom: LONG };
 
 const MSG = extern struct {
-    hwnd: HWND, message: UINT, wParam: WPARAM, lParam: LPARAM,
-    time: DWORD, pt: extern struct { x: LONG, y: LONG }, lPrivate: DWORD,
+    hwnd: HWND,
+    message: UINT,
+    wParam: WPARAM,
+    lParam: LPARAM,
+    time: DWORD,
+    pt: extern struct { x: LONG, y: LONG },
+    lPrivate: DWORD,
 };
 
 const SECURITY_ATTRIBUTES = extern struct {
@@ -258,7 +265,7 @@ const DISPLAYCONFIG_SOURCE_MODE = extern struct {
     width: DWORD,
     height: DWORD,
     pixelFormat: DWORD,
-    position: DISPLAYCONFIG_2DREGION,
+    position: POINTL,
 };
 
 const DISPLAYCONFIG_DESKTOP_IMAGE_INFO = extern struct {
@@ -308,31 +315,52 @@ const DISPLAYCONFIG_PATH_INFO = extern struct {
 
 // ── Extern functions ────────────────────────────────────────────
 extern "user32" fn ChangeDisplaySettingsExW(
-    lpszDeviceName: ?LPCWSTR, lpDevMode: ?*DEVMODEW,
-    hwnd: ?HWND, dwFlags: DWORD, lParam: ?LPVOID,
+    lpszDeviceName: ?LPCWSTR,
+    lpDevMode: ?*DEVMODEW,
+    hwnd: ?HWND,
+    dwFlags: DWORD,
+    lParam: ?LPVOID,
 ) callconv(winapi_cc) LONG;
 
 extern "user32" fn EnumDisplaySettingsW(
-    lpszDeviceName: ?LPCWSTR, iModeNum: DWORD, lpDevMode: *DEVMODEW,
+    lpszDeviceName: ?LPCWSTR,
+    iModeNum: DWORD,
+    lpDevMode: *DEVMODEW,
 ) callconv(winapi_cc) BOOL;
 
 extern "user32" fn RegisterHotKey(
-    hWnd: ?HWND, id: i32, fsModifiers: UINT, vk: UINT,
+    hWnd: ?HWND,
+    id: i32,
+    fsModifiers: UINT,
+    vk: UINT,
 ) callconv(winapi_cc) BOOL;
 
 extern "user32" fn UnregisterHotKey(hWnd: ?HWND, id: i32) callconv(winapi_cc) BOOL;
 
 extern "user32" fn CreateWindowExW(
-    dwExStyle: DWORD, lpClassName: LPCWSTR, lpWindowName: LPCWSTR,
-    dwStyle: DWORD, x: i32, y: i32, nWidth: i32, nHeight: i32,
-    hWndParent: ?HWND, hMenu: ?HMENU, hInstance: ?HINSTANCE, lpParam: ?LPVOID,
+    dwExStyle: DWORD,
+    lpClassName: LPCWSTR,
+    lpWindowName: LPCWSTR,
+    dwStyle: DWORD,
+    x: i32,
+    y: i32,
+    nWidth: i32,
+    nHeight: i32,
+    hWndParent: ?HWND,
+    hMenu: ?HMENU,
+    hInstance: ?HINSTANCE,
+    lpParam: ?LPVOID,
 ) callconv(winapi_cc) ?HWND;
 
 extern "user32" fn DefWindowProcW(hWnd: HWND, msg: UINT, wParam: WPARAM, lParam: LPARAM) callconv(winapi_cc) LRESULT;
 extern "user32" fn RegisterClassExW(lpWndClass: *const WNDCLASSEXW) callconv(winapi_cc) ATOM;
 
 extern "user32" fn PeekMessageW(
-    lpMsg: LPMSG, hWnd: ?HWND, wMsgFilterMin: UINT, wMsgFilterMax: UINT, wRemoveMsg: UINT,
+    lpMsg: LPMSG,
+    hWnd: ?HWND,
+    wMsgFilterMin: UINT,
+    wMsgFilterMax: UINT,
+    wRemoveMsg: UINT,
 ) callconv(winapi_cc) BOOL;
 
 extern "user32" fn TranslateMessage(lpMsg: *const anyopaque) callconv(winapi_cc) BOOL;
@@ -389,13 +417,20 @@ extern "user32" fn SetDisplayConfig(
 extern "kernel32" fn GetModuleHandleW(lpModuleName: ?LPCWSTR) callconv(winapi_cc) ?HINSTANCE;
 extern "kernel32" fn GetModuleFileNameW(hModule: ?HINSTANCE, lpFilename: [*]u16, nSize: DWORD) callconv(winapi_cc) DWORD;
 extern "kernel32" fn CreateFileW(
-    lpFileName: LPCWSTR, dwDesiredAccess: DWORD, dwShareMode: DWORD,
-    lpSecurityAttributes: ?*SECURITY_ATTRIBUTES, dwCreationDisposition: DWORD,
-    dwFlagsAndAttributes: DWORD, hTemplateFile: ?HANDLE,
+    lpFileName: LPCWSTR,
+    dwDesiredAccess: DWORD,
+    dwShareMode: DWORD,
+    lpSecurityAttributes: ?*SECURITY_ATTRIBUTES,
+    dwCreationDisposition: DWORD,
+    dwFlagsAndAttributes: DWORD,
+    hTemplateFile: ?HANDLE,
 ) callconv(winapi_cc) HANDLE;
 extern "kernel32" fn WriteFile(
-    hFile: HANDLE, lpBuffer: *const anyopaque, nNumberOfBytesToWrite: DWORD,
-    lpNumberOfBytesWritten: *DWORD, lpOverlapped: ?*anyopaque,
+    hFile: HANDLE,
+    lpBuffer: *const anyopaque,
+    nNumberOfBytesToWrite: DWORD,
+    lpNumberOfBytesWritten: *DWORD,
+    lpOverlapped: ?*anyopaque,
 ) callconv(winapi_cc) BOOL;
 extern "kernel32" fn CloseHandle(hObject: HANDLE) callconv(winapi_cc) BOOL;
 extern "kernel32" fn GetLastError() callconv(winapi_cc) DWORD;
@@ -421,8 +456,13 @@ fn logOpen() void {
     const len = GetModuleFileNameW(null, &exe_buf, exe_buf.len);
     if (len == 0 or len >= exe_buf.len) {
         gLogFile = CreateFileW(
-            W("screenrotator.log").ptr, GENERIC_WRITE, 0, null,
-            CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, null,
+            W("screenrotator.log").ptr,
+            GENERIC_WRITE,
+            0,
+            null,
+            CREATE_ALWAYS,
+            FILE_ATTRIBUTE_NORMAL,
+            null,
         );
         return;
     }
@@ -439,8 +479,13 @@ fn logOpen() void {
         if (i + j < exe_buf.len) exe_buf[i + j] = c;
     }
     gLogFile = CreateFileW(
-        @as(LPCWSTR, @ptrCast(&exe_buf)), GENERIC_WRITE, 0, null,
-        CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, null,
+        @as(LPCWSTR, @ptrCast(&exe_buf)),
+        GENERIC_WRITE,
+        0,
+        null,
+        CREATE_ALWAYS,
+        FILE_ATTRIBUTE_NORMAL,
+        null,
     );
 }
 
@@ -480,8 +525,8 @@ fn createTrayIcon(hWnd: HWND) void {
     g_nid.uFlags = NIF_MESSAGE | NIF_TIP | NIF_ICON;
     g_nid.uCallbackMessage = WM_TRAYICON;
     g_nid.hIcon = LoadIconW(hInst, IDI_APP);
-    // Set tooltip text: "ScreenRotate v1.0"
-    const tip = comptime W("ScreenRotate v1.0");
+    // Set tooltip text: "ScreenRotate v<version>"
+    const tip = comptime W(app_title);
     @memcpy(g_nid.szTip[0..tip.data.len], &tip.data);
     _ = Shell_NotifyIconW(NIM_ADD, &g_nid);
     debug("createTrayIcon: Shell_NotifyIconW(NIM_ADD)", .{});
@@ -492,11 +537,12 @@ fn removeTrayIcon() void {
     debug("removeTrayIcon: Shell_NotifyIconW(NIM_DELETE)", .{});
 }
 
-/// Rotates the monitor under the mouse cursor using SetDisplayConfig API (Windows 7+).
-/// Detects which monitor the cursor is on, then rotates that monitor.
+/// Rotates the monitor that holds the foreground window using the SetDisplayConfig API (Windows 7+).
+/// Which monitor and which orientation come from `logic.zig`; this function only
+/// reads the display state from the OS and writes the result back.
 /// Falls back to ChangeDisplaySettingsExW + swapped resolution if SetDisplayConfig fails.
-fn rotateDisplay(cw: bool) void {
-    debug("rotateDisplay(cw={})", .{cw});
+fn rotateDisplay(dir: logic.Direction) void {
+    debug("rotateDisplay(dir={s})", .{@tagName(dir)});
 
     // ── Step 1: Query buffer sizes ──
     var numPaths: UINT32 = 0;
@@ -504,14 +550,14 @@ fn rotateDisplay(cw: bool) void {
     var status = GetDisplayConfigBufferSizes(QDC_ONLY_ACTIVE_PATHS, &numPaths, &numModes);
     if (status != 0) {
         debug("GetDisplayConfigBufferSizes FAILED: {d}, trying fallback", .{status});
-        retryWithSwappedResolution(cw);
+        retryWithSwappedResolution(dir);
         return;
     }
     debug("GetDisplayConfigBufferSizes: {d} paths, {d} modes", .{ numPaths, numModes });
 
     if (numPaths == 0 or numModes == 0) {
         debug("No paths or modes available, trying fallback", .{});
-        retryWithSwappedResolution(cw);
+        retryWithSwappedResolution(dir);
         return;
     }
 
@@ -519,16 +565,22 @@ fn rotateDisplay(cw: bool) void {
     const allocator = std.heap.page_allocator;
     const pathArray = allocator.alloc(DISPLAYCONFIG_PATH_INFO, numPaths) catch {
         debug("Allocation failed for path array, trying fallback", .{});
-        retryWithSwappedResolution(cw);
+        retryWithSwappedResolution(dir);
         return;
     };
     defer allocator.free(pathArray);
     const modeInfoArray = allocator.alloc(DISPLAYCONFIG_MODE_INFO, numModes) catch {
         debug("Allocation failed for mode info array, trying fallback", .{});
-        retryWithSwappedResolution(cw);
+        retryWithSwappedResolution(dir);
         return;
     };
     defer allocator.free(modeInfoArray);
+    const pathRects = allocator.alloc(?logic.Rect, numPaths) catch {
+        debug("Allocation failed for path rect array, trying fallback", .{});
+        retryWithSwappedResolution(dir);
+        return;
+    };
+    defer allocator.free(pathRects);
 
     // ── Step 3: Query current display config ──
     status = QueryDisplayConfig(
@@ -541,7 +593,7 @@ fn rotateDisplay(cw: bool) void {
     );
     if (status != 0) {
         debug("QueryDisplayConfig FAILED: {d}, trying fallback", .{status});
-        retryWithSwappedResolution(cw);
+        retryWithSwappedResolution(dir);
         return;
     }
     debug("QueryDisplayConfig OK: got {d} paths, {d} modes", .{ numPaths, numModes });
@@ -550,110 +602,46 @@ fn rotateDisplay(cw: bool) void {
     // We detect which monitor the currently focused window is on,
     // not the cursor position. This is more reliable because
     // rotating a monitor may cause Windows to move the cursor.
-    var hitPoint: POINT = undefined;
+    // Without a usable foreground window the hit point is (0,0).
+    var foreground: ?logic.Rect = null;
     const hForeWnd = GetForegroundWindow();
     if (@intFromPtr(hForeWnd) != 0) {
         var wndRect: RECT = undefined;
         if (GetWindowRect(hForeWnd, &wndRect) != 0) {
-            hitPoint.x = wndRect.left + @divTrunc(wndRect.right - wndRect.left, 2);
-            hitPoint.y = wndRect.top + @divTrunc(wndRect.bottom - wndRect.top, 2);
-            debug("Active window: hWnd={*} rect=({d},{d})-({d},{d}) center=({d},{d})",
-                .{ hForeWnd, wndRect.left, wndRect.top, wndRect.right, wndRect.bottom, hitPoint.x, hitPoint.y });
+            foreground = .{ .left = wndRect.left, .top = wndRect.top, .right = wndRect.right, .bottom = wndRect.bottom };
+            debug("Active window: hWnd={*} rect=({d},{d})-({d},{d})", .{ hForeWnd, wndRect.left, wndRect.top, wndRect.right, wndRect.bottom });
         } else {
             debug("GetWindowRect FAILED, falling back to (0,0)", .{});
         }
     } else {
         debug("GetForegroundWindow FAILED, falling back to (0,0)", .{});
     }
+    const hitPoint = logic.hitPoint(foreground);
+    debug("Hit point: ({d},{d})", .{ hitPoint.x, hitPoint.y });
 
     // ── Step 5: Find path whose desktop rect contains the window center ──
     // Hit-test: for each active path, compute its desktop rectangle
     // (source position + target dimensions) and check if window center
     // falls inside. This is robust regardless of cursor position or
-    // display topology changes after rotation.
-    const targetIdx: UINT32 = blk: {
-        for (pathArray[0..numPaths], 0..) |*path, i| {
-            if (path.flags & DISPLAYCONFIG_PATH_ACTIVE == 0) continue;
-
-            // Get source position (where this display's top-left is on the virtual desktop)
-            const sIdx = path.sourceInfo.modeInfoIdx;
-            if (sIdx >= numModes or sIdx == 0xFFFFFFFF) continue;
-            if (modeInfoArray[sIdx].infoType != 1) continue; // 1 = source mode
-            const srcPos = modeInfoArray[sIdx].u.sourceMode.position;
-
-            // Get target resolution (actual physical output dimensions)
-            const tIdx = path.targetInfo.modeInfoIdx;
-            var monW: u32 = srcPos.cx;
-            var monH: u32 = srcPos.cy;
-            if (tIdx < numModes and tIdx != 0xFFFFFFFF and modeInfoArray[tIdx].infoType == 2) {
-                const activeSize = modeInfoArray[tIdx].u.targetMode.targetVideoSignalInfo.activeSize;
-                monW = activeSize.cx;
-                monH = activeSize.cy;
-            }
-
-            // Compute desktop rect for this monitor
-            const left = @as(i32, @intCast(srcPos.cx));
-            const top = @as(i32, @intCast(srcPos.cy));
-            const right = left + @as(i32, @intCast(monW));
-            const bottom = top + @as(i32, @intCast(monH));
-
-            const hit = hitPoint.x >= left and hitPoint.x < right and
-                        hitPoint.y >= top and hitPoint.y < bottom;
-            debug("  path[{d}] rect=({d},{d})-({d},{d}) wndCenter=({d},{d}) hit={}",
-                .{ i, left, top, right, bottom, hitPoint.x, hitPoint.y, hit });
-
-            if (hit) {
-                debug("Matched path[{d}] — active window is on this monitor", .{i});
-                break :blk @as(UINT32, @intCast(i));
-            }
+    // display topology changes after rotation. The first path that
+    // contains the point wins; when none does, path 0 is rotated.
+    for (pathArray[0..numPaths], pathRects[0..numPaths], 0..) |*path, *slot, i| {
+        slot.* = pathDesktopRect(path, modeInfoArray[0..numModes]);
+        if (slot.*) |r| {
+            debug("  path[{d}] rect=({d},{d})-({d},{d})", .{ i, r.left, r.top, r.right, r.bottom });
+        } else {
+            debug("  path[{d}] skipped", .{i});
         }
-        // No match found — log warning and fall back to path index 0
-        debug("WARNING: no path matched window center ({d},{d}), falling back to path[0]",
-            .{ hitPoint.x, hitPoint.y });
-        break :blk 0;
-    };
+    }
+    const targetIdx = logic.selectPath(pathRects[0..numPaths], hitPoint);
+    debug("Selected path[{d}]", .{targetIdx});
 
     // ── Step 6: Read current rotation and compute new one ──
+    // DISPLAYCONFIG_ROTATION (1-4) → DMDO (0-3), one step, and back.
     const curRotation = pathArray[targetIdx].targetInfo.rotation;
     debug("Current rotation (DISPLAYCONFIG): {d}", .{curRotation});
-
-    // Map DISPLAYCONFIG_ROTATION (1-4) → DMDO (0-3)
-    const curDMDO: DWORD = switch (curRotation) {
-        DISPLAYCONFIG_ROTATION_IDENTITY => DMDO_DEFAULT,
-        DISPLAYCONFIG_ROTATION_ROTATE90 => DMDO_90,
-        DISPLAYCONFIG_ROTATION_ROTATE180 => DMDO_180,
-        DISPLAYCONFIG_ROTATION_ROTATE270 => DMDO_270,
-        else => DMDO_DEFAULT,
-    };
-    debug("Current orientation (DMDO): {d}", .{curDMDO});
-
-    // Calculate next orientation — same CW/CCW logic as before
-    const nextDMDO: DWORD = if (cw)
-        switch (curDMDO) {
-            DMDO_DEFAULT => DMDO_90,
-            DMDO_90 => DMDO_180,
-            DMDO_180 => DMDO_270,
-            DMDO_270 => DMDO_DEFAULT,
-            else => DMDO_90,
-        }
-    else
-        switch (curDMDO) {
-            DMDO_DEFAULT => DMDO_270,
-            DMDO_90 => DMDO_DEFAULT,
-            DMDO_180 => DMDO_90,
-            DMDO_270 => DMDO_180,
-            else => DMDO_270,
-        };
-    debug("Target orientation (DMDO): {d}", .{nextDMDO});
-
-    // Map DMDO (0-3) → DISPLAYCONFIG_ROTATION (1-4)
-    const nextRotation: UINT32 = switch (nextDMDO) {
-        DMDO_DEFAULT => DISPLAYCONFIG_ROTATION_IDENTITY,
-        DMDO_90 => DISPLAYCONFIG_ROTATION_ROTATE90,
-        DMDO_180 => DISPLAYCONFIG_ROTATION_ROTATE180,
-        DMDO_270 => DISPLAYCONFIG_ROTATION_ROTATE270,
-        else => DISPLAYCONFIG_ROTATION_IDENTITY,
-    };
+    debug("Current orientation (DMDO): {d}", .{logic.fromDisplayConfig(curRotation)});
+    const nextRotation: UINT32 = logic.rotationStep(dir, curRotation);
     debug("Target rotation (DISPLAYCONFIG): {d}", .{nextRotation});
 
     // ── Step 7: Modify the path's target rotation ──
@@ -673,14 +661,32 @@ fn rotateDisplay(cw: bool) void {
         debug("SetDisplayConfig SUCCESS!", .{});
     } else {
         debug("SetDisplayConfig FAILED ({d}), trying ChangeDisplaySettingsExW fallback", .{status});
-        retryWithSwappedResolution(cw);
+        retryWithSwappedResolution(dir);
     }
+}
+
+/// The desktop rectangle of one active display path: the source mode gives the
+/// position, the target mode (when the path has one) the physical size.
+/// `null` for a path that `logic.pathRect` skips.
+fn pathDesktopRect(path: *const DISPLAYCONFIG_PATH_INFO, modes: []const DISPLAYCONFIG_MODE_INFO) ?logic.Rect {
+    const count: u32 = @intCast(modes.len);
+    const source: ?logic.SourceMode = if (logic.modeIndex(path.sourceInfo.modeInfoIdx, count)) |i| blk: {
+        if (modes[i].infoType != logic.mode_info_source) break :blk null;
+        const sm = modes[i].u.sourceMode;
+        break :blk .{ .x = sm.position.x, .y = sm.position.y, .width = sm.width, .height = sm.height };
+    } else null;
+    const target: ?logic.Size = if (logic.modeIndex(path.targetInfo.modeInfoIdx, count)) |i| blk: {
+        if (modes[i].infoType != logic.mode_info_target) break :blk null;
+        const active = modes[i].u.targetMode.targetVideoSignalInfo.activeSize;
+        break :blk .{ .width = active.cx, .height = active.cy };
+    } else null;
+    return logic.pathRect(path.flags, source, target);
 }
 
 /// Fallback: use EnumDisplaySettingsW + ChangeDisplaySettingsExW with swapped
 /// pels_width/pels_height (same as the original function's approach).
-fn retryWithSwappedResolution(cw: bool) void {
-    debug("retryWithSwappedResolution(cw={})", .{cw});
+fn retryWithSwappedResolution(dir: logic.Direction) void {
+    debug("retryWithSwappedResolution(dir={s})", .{@tagName(dir)});
 
     var dm: DEVMODEW = std.mem.zeroes(DEVMODEW);
     dm.size = @sizeOf(DEVMODEW);
@@ -691,37 +697,23 @@ fn retryWithSwappedResolution(cw: bool) void {
         return;
     }
 
-    debug("  fields=0x{x} pels={d}x{d} bpp={d} freq={d}",
-        .{ dm.fields, dm.pels_width, dm.pels_height, dm.bits_per_pel, dm.display_frequency });
+    debug("  fields=0x{x} pels={d}x{d} bpp={d} freq={d}", .{ dm.fields, dm.pels_width, dm.pels_height, dm.bits_per_pel, dm.display_frequency });
 
     const cur = dm.u.display.display_orientation;
     debug("  Current orientation: {d}", .{cur});
 
-    const next = if (cw)
-        switch (cur) {
-            DMDO_DEFAULT => DMDO_90,
-            DMDO_90 => DMDO_180,
-            DMDO_180 => DMDO_270,
-            DMDO_270 => DMDO_DEFAULT,
-            else => DMDO_90,
-        }
-    else
-        switch (cur) {
-            DMDO_DEFAULT => DMDO_270,
-            DMDO_90 => DMDO_DEFAULT,
-            DMDO_180 => DMDO_90,
-            DMDO_270 => DMDO_180,
-            else => DMDO_270,
-        };
+    const next = logic.nextOrientation(dir, cur);
     debug("  Target orientation: {d}", .{next});
 
     dm.u.display.display_orientation = next;
     dm.u.display.display_fixed_output = 0;
 
-    // Swap pels_width and pels_height since 90°/270° rotation swaps them
-    const temp = dm.pels_width;
-    dm.pels_width = dm.pels_height;
-    dm.pels_height = temp;
+    // Swap pels_width and pels_height when the turn changes between landscape and portrait
+    if (logic.swapsDimensions(cur, next)) {
+        const temp = dm.pels_width;
+        dm.pels_width = dm.pels_height;
+        dm.pels_height = temp;
+    }
 
     dm.fields = DM_DISPLAYORIENTATION | DM_BITSPERPEL | DM_PELSWIDTH | DM_PELSHEIGHT | DM_DISPLAYFREQUENCY;
 
@@ -824,13 +816,18 @@ pub fn main() void {
     // Register window class with icon and cursor
     const cls = W("ScreenRotateHW").ptr;
     const wc = WNDCLASSEXW{
-        .cbSize = @sizeOf(WNDCLASSEXW), .style = 0,
-        .lpfnWndProc = wndProc, .cbClsExtra = 0, .cbWndExtra = 0,
+        .cbSize = @sizeOf(WNDCLASSEXW),
+        .style = 0,
+        .lpfnWndProc = wndProc,
+        .cbClsExtra = 0,
+        .cbWndExtra = 0,
         .hInstance = hInst,
         .hIcon = LoadIconW(hInst, IDI_APP),
         .hCursor = LoadCursorW(null, IDC_ARROW),
-        .hbrBackground = @as(?HBRUSH, @ptrFromInt(@as(usize, @intCast(COLOR_BTNFACE + 1)))), .lpszMenuName = null,
-        .lpszClassName = cls, .hIconSm = LoadIconW(hInst, IDI_APP),
+        .hbrBackground = @as(?HBRUSH, @ptrFromInt(@as(usize, @intCast(COLOR_BTNFACE + 1)))),
+        .lpszMenuName = null,
+        .lpszClassName = cls,
+        .hIconSm = LoadIconW(hInst, IDI_APP),
     };
     if (RegisterClassExW(&wc) == 0) {
         debug("RegisterClassExW FAILED", .{});
@@ -845,10 +842,16 @@ pub fn main() void {
     const hWnd = CreateWindowExW(
         0,
         cls,
-        W("ScreenRotate v1.0").ptr,
+        W(app_title).ptr,
         0,
-        0, 0, 0, 0,
-        HWND_MESSAGE, null, hInst, null,
+        0,
+        0,
+        0,
+        0,
+        HWND_MESSAGE,
+        null,
+        hInst,
+        null,
     ) orelse {
         debug("CreateWindowExW FAILED", .{});
         showError(W("CreateWindowExW failed").ptr);
@@ -866,12 +869,14 @@ pub fn main() void {
     // Register hotkeys: Ctrl+Alt+→ (CW) and Ctrl+Alt+← (CCW)
     var any_ok = false;
 
-    if (RegisterHotKey(hWnd, HOTKEY_IDS.CW_RIGHT, MOD_CONTROL | MOD_ALT | MOD_NOREPEAT, VK_RIGHT) != 0) {
-        debug("HK Ctrl+Alt+Right (CW): OK", .{}); any_ok = true;
+    if (RegisterHotKey(hWnd, logic.hotkey_cw_right, MOD_CONTROL | MOD_ALT | MOD_NOREPEAT, VK_RIGHT) != 0) {
+        debug("HK Ctrl+Alt+Right (CW): OK", .{});
+        any_ok = true;
     } else debug("HK Ctrl+Alt+Right (CW): FAILED err={d}", .{GetLastError()});
 
-    if (RegisterHotKey(hWnd, HOTKEY_IDS.CCW_LEFT, MOD_CONTROL | MOD_ALT | MOD_NOREPEAT, VK_LEFT) != 0) {
-        debug("HK Ctrl+Alt+Left (CCW): OK", .{}); any_ok = true;
+    if (RegisterHotKey(hWnd, logic.hotkey_ccw_left, MOD_CONTROL | MOD_ALT | MOD_NOREPEAT, VK_LEFT) != 0) {
+        debug("HK Ctrl+Alt+Left (CCW): OK", .{});
+        any_ok = true;
     } else debug("HK Ctrl+Alt+Left (CCW): FAILED err={d}", .{GetLastError()});
 
     if (!any_ok) {
@@ -897,12 +902,9 @@ pub fn main() void {
             if (msg.message == WM_HOTKEY) {
                 const id = @as(i32, @intCast(msg.wParam));
                 debug("WM_HOTKEY id={d}", .{id});
-                if (id == HOTKEY_IDS.CW_RIGHT) {
-                    debug("-> rotate CW", .{});
-                    rotateDisplay(true);
-                } else if (id == HOTKEY_IDS.CCW_LEFT) {
-                    debug("-> rotate CCW", .{});
-                    rotateDisplay(false);
+                if (logic.directionForHotkey(id)) |dir| {
+                    debug("-> rotate {s}", .{@tagName(dir)});
+                    rotateDisplay(dir);
                 }
                 continue;
             }
@@ -919,18 +921,87 @@ pub fn main() void {
 
     // Cleanup
     debug("Cleaning up...", .{});
-    _ = UnregisterHotKey(hWnd, HOTKEY_IDS.CW_RIGHT);
-    _ = UnregisterHotKey(hWnd, HOTKEY_IDS.CCW_LEFT);
+    _ = UnregisterHotKey(hWnd, logic.hotkey_cw_right);
+    _ = UnregisterHotKey(hWnd, logic.hotkey_ccw_left);
     debug("=== ScreenRotate END ===", .{});
     logClose();
 }
 
 // ── Tests ────────────────────────────────────────────────────────
-test "rotation logic" {
-    try std.testing.expectEqual(DMDO_90, switch (DMDO_DEFAULT) { DMDO_DEFAULT => DMDO_90, DMDO_90 => DMDO_180, DMDO_180 => DMDO_270, DMDO_270 => DMDO_DEFAULT, else => DMDO_90 });
-    try std.testing.expectEqual(DMDO_DEFAULT, switch (DMDO_270) { DMDO_DEFAULT => DMDO_90, DMDO_90 => DMDO_180, DMDO_180 => DMDO_270, DMDO_270 => DMDO_DEFAULT, else => DMDO_90 });
-    try std.testing.expectEqual(DMDO_270, switch (DMDO_DEFAULT) { DMDO_DEFAULT => DMDO_270, DMDO_90 => DMDO_DEFAULT, DMDO_180 => DMDO_90, DMDO_270 => DMDO_180, else => DMDO_270 });
-    try std.testing.expectEqual(DMDO_90, switch (DMDO_180) { DMDO_DEFAULT => DMDO_270, DMDO_90 => DMDO_DEFAULT, DMDO_180 => DMDO_90, DMDO_270 => DMDO_180, else => DMDO_270 });
-    // Verify struct size matches Windows SDK DEVMODEW (220 bytes for x64)
-    try std.testing.expectEqual(220, @sizeOf(DEVMODEW));
+// Layout checks against the Windows SDK (x64). The orientation and monitor
+// decisions are tested in logic.zig.
+
+const expectEqual = std.testing.expectEqual;
+
+test "DEVMODEW matches wingdi.h" {
+    try expectEqual(220, @sizeOf(DEVMODEW));
+    try expectEqual(68, @offsetOf(DEVMODEW, "size"));
+    try expectEqual(72, @offsetOf(DEVMODEW, "fields"));
+    try expectEqual(76, @offsetOf(DEVMODEW, "u"));
+    try expectEqual(84, @offsetOf(DEVMODEW, "u") + @offsetOf(DevModeDisplay, "display_orientation"));
+    try expectEqual(168, @offsetOf(DEVMODEW, "bits_per_pel"));
+    try expectEqual(172, @offsetOf(DEVMODEW, "pels_width"));
+    try expectEqual(176, @offsetOf(DEVMODEW, "pels_height"));
+    try expectEqual(184, @offsetOf(DEVMODEW, "display_frequency"));
+}
+
+test "DISPLAYCONFIG structures match wingdi.h" {
+    try expectEqual(8, @sizeOf(LUUID));
+    try expectEqual(8, @sizeOf(DISPLAYCONFIG_2DREGION));
+    try expectEqual(8, @sizeOf(DISPLAYCONFIG_RATIONAL));
+    try expectEqual(48, @sizeOf(DISPLAYCONFIG_VIDEO_SIGNAL_INFO));
+    try expectEqual(48, @sizeOf(DISPLAYCONFIG_TARGET_MODE));
+    try expectEqual(20, @sizeOf(DISPLAYCONFIG_SOURCE_MODE));
+    try expectEqual(12, @offsetOf(DISPLAYCONFIG_SOURCE_MODE, "position"));
+    try expectEqual(64, @sizeOf(DISPLAYCONFIG_MODE_INFO));
+    try expectEqual(16, @offsetOf(DISPLAYCONFIG_MODE_INFO, "u"));
+    try expectEqual(20, @sizeOf(DISPLAYCONFIG_PATH_SOURCE_INFO));
+    try expectEqual(12, @offsetOf(DISPLAYCONFIG_PATH_SOURCE_INFO, "modeInfoIdx"));
+    try expectEqual(48, @sizeOf(DISPLAYCONFIG_PATH_TARGET_INFO));
+    try expectEqual(12, @offsetOf(DISPLAYCONFIG_PATH_TARGET_INFO, "modeInfoIdx"));
+    try expectEqual(20, @offsetOf(DISPLAYCONFIG_PATH_TARGET_INFO, "rotation"));
+    try expectEqual(72, @sizeOf(DISPLAYCONFIG_PATH_INFO));
+    try expectEqual(20, @offsetOf(DISPLAYCONFIG_PATH_INFO, "targetInfo"));
+    try expectEqual(68, @offsetOf(DISPLAYCONFIG_PATH_INFO, "flags"));
+}
+
+test "window and message structures match winuser.h" {
+    try expectEqual(8, @sizeOf(POINT));
+    try expectEqual(8, @sizeOf(POINTL));
+    try expectEqual(16, @sizeOf(RECT));
+    try expectEqual(48, @sizeOf(MSG));
+    try expectEqual(80, @sizeOf(WNDCLASSEXW));
+}
+
+test "pathDesktopRect reads positions and sizes from the mode array" {
+    var modes = std.mem.zeroes([3]DISPLAYCONFIG_MODE_INFO);
+    // modes[0]: source at (-1920, 40), 1920x1080; modes[1]: target active size 1080x1920.
+    modes[0].infoType = logic.mode_info_source;
+    modes[0].u.sourceMode = .{ .width = 1920, .height = 1080, .pixelFormat = 0, .position = .{ .x = -1920, .y = 40 } };
+    modes[1].infoType = logic.mode_info_target;
+    modes[1].u.targetMode.targetVideoSignalInfo.activeSize = .{ .cx = 1080, .cy = 1920 };
+    modes[2].infoType = logic.mode_info_source;
+
+    var path = std.mem.zeroes(DISPLAYCONFIG_PATH_INFO);
+    path.flags = logic.path_active;
+    path.sourceInfo.modeInfoIdx = 0;
+    path.targetInfo.modeInfoIdx = 1;
+    try expectEqual(@as(?logic.Rect, .{ .left = -1920, .top = 40, .right = -840, .bottom = 1960 }), pathDesktopRect(&path, &modes));
+
+    // No target mode: the source size.
+    path.targetInfo.modeInfoIdx = logic.mode_idx_invalid;
+    try expectEqual(@as(?logic.Rect, .{ .left = -1920, .top = 40, .right = 0, .bottom = 1120 }), pathDesktopRect(&path, &modes));
+
+    // A target index that points at a source mode, or past the array, is no target.
+    path.targetInfo.modeInfoIdx = 2;
+    try expectEqual(@as(?logic.Rect, .{ .left = -1920, .top = 40, .right = 0, .bottom = 1120 }), pathDesktopRect(&path, &modes));
+    path.targetInfo.modeInfoIdx = 3;
+    try expectEqual(@as(?logic.Rect, .{ .left = -1920, .top = 40, .right = 0, .bottom = 1120 }), pathDesktopRect(&path, &modes));
+
+    // The source index must name a source mode; an inactive path is skipped.
+    path.sourceInfo.modeInfoIdx = 1;
+    try expectEqual(@as(?logic.Rect, null), pathDesktopRect(&path, &modes));
+    path.sourceInfo.modeInfoIdx = 0;
+    path.flags = 0;
+    try expectEqual(@as(?logic.Rect, null), pathDesktopRect(&path, &modes));
 }

@@ -1,0 +1,16 @@
+# Zig has no Dependabot ecosystem, so the compiler (pinned in
+# .github/actions/setup-zig/action.yml with its checksums) and WiX (pinned in
+# .github/actions/build-msi/action.yml) are bumped by hand. build.zig.zon has no dependencies.
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    # The composite actions under .github/actions are not found from "/" alone.
+    directories:
+      - /
+      - /.github/actions/*
+    schedule:
+      interval: weekly
+    groups:
+      actions:
+        patterns:
+          - "*"
