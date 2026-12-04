@@ -76,5 +76,5 @@ jobs:
           Show 'release, --autostart' $r
           "=== close message like util:CloseApplication (WM_CLOSE to top-level windows)"
           Add-Type -TypeDefinition 'using System; using System.Runtime.InteropServices; public static class C { [DllImport("user32.dll", CharSet=CharSet.Unicode)] public static extern IntPtr FindWindow(string c, string t); [DllImport("user32.dll")] public static extern bool PostMessage(IntPtr h, uint m, IntPtr w, IntPtr l); }'
-          $h = [C]::FindWindow('ScreenRotateHW', $null); "window found: $h"
+          $h = [C]::FindWindow('ScreenRotateHW', [NullString]::Value); "window found: $h"
           [void][C]::PostMessage($h, 0x0010, [IntPtr]::Zero, [IntPtr]::Zero); Start-Sleep 3; $r.Refresh(); "release exited after WM_CLOSE: $($r.HasExited) exit=$(if ($r.HasExited) { $r.ExitCode })"
