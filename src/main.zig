@@ -76,6 +76,9 @@ const MOD_NOREPEAT = 0x4000;
 // ── MessageBox / PeekMessage ──────────────────────────────────
 const MB_OK: UINT = 0x00000000;
 const MB_ICONERROR: UINT = 0x00000010;
+const MB_ICONWARNING: UINT = 0x00000030;
+const MB_ICONINFORMATION: UINT = 0x00000040;
+const ERROR_ALREADY_EXISTS: DWORD = 183;
 const PM_REMOVE: UINT = 0x0001;
 const VK_F9 = 0x78;
 const VK_F10 = 0x79;
@@ -433,6 +436,7 @@ extern "kernel32" fn WriteFile(
     lpOverlapped: ?*anyopaque,
 ) callconv(winapi_cc) BOOL;
 extern "kernel32" fn CloseHandle(hObject: HANDLE) callconv(winapi_cc) BOOL;
+extern "kernel32" fn CreateMutexW(lpMutexAttributes: ?*anyopaque, bInitialOwner: BOOL, lpName: LPCWSTR) callconv(winapi_cc) ?HANDLE;
 extern "kernel32" fn GetLastError() callconv(winapi_cc) DWORD;
 extern "kernel32" fn Sleep(dwMilliseconds: DWORD) callconv(winapi_cc) void;
 
@@ -508,6 +512,39 @@ fn debug(comptime fmt: []const u8, args: anytype) void {
 
 fn showError(msg: LPCWSTR) void {
     _ = MessageBoxW(null, msg, W("ScreenRotate Error").ptr, MB_OK | MB_ICONERROR);
+}
+
+fn showMessage(msg: LPCWSTR, icon: UINT) void {
+    _ = MessageBoxW(null, msg, W("ScreenRotate").ptr, MB_OK | icon);
+}
+
+const hotkeys_taken_text =
+    "Ctrl+Alt+Left and Ctrl+Alt+Right are already used by another program, so ScreenRotate cannot start.\n\n" ++
+    "Common causes:\n" ++
+    "- An older ScreenRotate is still running (for example v1.0.0 started from the Startup folder). " ++
+    "Exit it from its tray icon or Task Manager, and remove its shortcut from shell:startup.\n" ++
+    "- The graphics driver's rotation hotkeys (Intel Graphics Command Center: System > Hotkeys). Turn them off.";
+
+/// Startup message when no hotkey could be registered for a reason other than
+/// another program holding it; shows the Windows error code.
+fn showHotkeyError(code: DWORD) void {
+    const head = "Hotkeys could not be registered (Windows error ";
+    var buf: [96:0]u16 = undefined;
+    var n: usize = 0;
+    for (head) |c| {
+        buf[n] = c;
+        n += 1;
+    }
+    var digits: [10]u8 = undefined;
+    const text = std.fmt.bufPrint(&digits, "{d}", .{code}) catch "?";
+    for (text) |c| {
+        buf[n] = c;
+        n += 1;
+    }
+    buf[n] = ')';
+    buf[n + 1] = '.';
+    buf[n + 2] = 0;
+    showError(&buf);
 }
 
 // ── Global window / tray state ─────────────────────────────────
@@ -804,6 +841,16 @@ pub fn main() void {
     logOpen();
     debug("=== ScreenRotate START ===", .{});
 
+    // One instance per user session: a second copy could not register the
+    // hotkeys anyway. The handle stays open until the process exits.
+    _ = CreateMutexW(null, 0, W("Local\\ScreenRotate.sotola122.SingleInstance").ptr);
+    if (GetLastError() == ERROR_ALREADY_EXISTS) {
+        debug("Another instance is running; exiting", .{});
+        showMessage(W("ScreenRotate is already running. Its icon is in the notification area (system tray).").ptr, MB_ICONINFORMATION);
+        logClose();
+        return;
+    }
+
     // Init
     const hInst = GetModuleHandleW(null) orelse {
         debug("GetModuleHandleW FAILED", .{});
@@ -867,23 +914,38 @@ pub fn main() void {
     debug("Sleep done, registering hotkeys...", .{});
 
     // Register hotkeys: Ctrl+Alt+→ (CW) and Ctrl+Alt+← (CCW)
-    var any_ok = false;
-
+    var err_cw: DWORD = 0;
     if (RegisterHotKey(hWnd, logic.hotkey_cw_right, MOD_CONTROL | MOD_ALT | MOD_NOREPEAT, VK_RIGHT) != 0) {
         debug("HK Ctrl+Alt+Right (CW): OK", .{});
-        any_ok = true;
-    } else debug("HK Ctrl+Alt+Right (CW): FAILED err={d}", .{GetLastError()});
+    } else {
+        err_cw = GetLastError();
+        debug("HK Ctrl+Alt+Right (CW): FAILED err={d}", .{err_cw});
+    }
 
+    var err_ccw: DWORD = 0;
     if (RegisterHotKey(hWnd, logic.hotkey_ccw_left, MOD_CONTROL | MOD_ALT | MOD_NOREPEAT, VK_LEFT) != 0) {
         debug("HK Ctrl+Alt+Left (CCW): OK", .{});
-        any_ok = true;
-    } else debug("HK Ctrl+Alt+Left (CCW): FAILED err={d}", .{GetLastError()});
+    } else {
+        err_ccw = GetLastError();
+        debug("HK Ctrl+Alt+Left (CCW): FAILED err={d}", .{err_ccw});
+    }
 
-    if (!any_ok) {
-        debug("ALL HOTKEYS FAILED", .{});
-        showError(W("No hotkeys could be registered").ptr);
-        logClose();
-        return;
+    switch (logic.hotkeyOutcome(err_cw, err_ccw)) {
+        .all => {},
+        .cw_missing => showMessage(W("Ctrl+Alt+Right is used by another program, so only Ctrl+Alt+Left (counterclockwise) works.").ptr, MB_ICONWARNING),
+        .ccw_missing => showMessage(W("Ctrl+Alt+Left is used by another program, so only Ctrl+Alt+Right (clockwise) works.").ptr, MB_ICONWARNING),
+        .none_taken => {
+            debug("ALL HOTKEYS TAKEN", .{});
+            showError(W(hotkeys_taken_text).ptr);
+            logClose();
+            return;
+        },
+        .none_other => {
+            debug("ALL HOTKEYS FAILED", .{});
+            showHotkeyError(if (err_cw != 0) err_cw else err_ccw);
+            logClose();
+            return;
+        },
     }
 
     g_hWnd = hWnd;

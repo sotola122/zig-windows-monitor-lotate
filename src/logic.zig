@@ -108,6 +108,32 @@ pub fn directionForHotkey(id: i32) ?Direction {
     };
 }
 
+/// `GetLastError` after `RegisterHotKey` when another program (or another
+/// ScreenRotate) already holds the key combination.
+pub const error_hotkey_already_registered: u32 = 1409;
+
+/// What startup does after trying both hotkeys. `err_*` is 0 for a hotkey that
+/// registered and the `GetLastError` value otherwise.
+pub const HotkeyOutcome = enum {
+    /// Both registered: run.
+    all,
+    /// One registered: run, and warn which one is missing.
+    cw_missing,
+    ccw_missing,
+    /// Neither registered because another program holds them: explain and exit.
+    none_taken,
+    /// Neither registered for another reason: report the error code and exit.
+    none_other,
+};
+
+pub fn hotkeyOutcome(err_cw: u32, err_ccw: u32) HotkeyOutcome {
+    if (err_cw == 0 and err_ccw == 0) return .all;
+    if (err_cw == 0) return .ccw_missing;
+    if (err_ccw == 0) return .cw_missing;
+    if (err_cw == error_hotkey_already_registered or err_ccw == error_hotkey_already_registered) return .none_taken;
+    return .none_other;
+}
+
 // ── Geometry ───────────────────────────────────────────────────
 
 /// Virtual-desktop point. `i64` so that no sum of two 32-bit Win32 values can
@@ -307,6 +333,17 @@ test "hotkey ids" {
     for ([_]i32{ 0, 3, -1, 100, std.math.maxInt(i32), std.math.minInt(i32) }) |id| {
         try testing.expectEqual(@as(?Direction, null), directionForHotkey(id));
     }
+}
+
+test "hotkeyOutcome" {
+    const taken = error_hotkey_already_registered;
+    try testing.expectEqual(HotkeyOutcome.all, hotkeyOutcome(0, 0));
+    try testing.expectEqual(HotkeyOutcome.ccw_missing, hotkeyOutcome(0, taken));
+    try testing.expectEqual(HotkeyOutcome.cw_missing, hotkeyOutcome(taken, 0));
+    try testing.expectEqual(HotkeyOutcome.cw_missing, hotkeyOutcome(5, 0));
+    try testing.expectEqual(HotkeyOutcome.none_taken, hotkeyOutcome(taken, taken));
+    try testing.expectEqual(HotkeyOutcome.none_taken, hotkeyOutcome(5, taken));
+    try testing.expectEqual(HotkeyOutcome.none_other, hotkeyOutcome(5, 87));
 }
 
 test "windowCenter" {

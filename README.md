@@ -44,7 +44,7 @@ ScreenRotate はトレイ常駐のホットキーアプリでコマンドライ�
 自動起動を使わない場合は、インストール時にプロパティを指定します。
 
 ```powershell
-msiexec /i ScreenRotate-v1.1.0-x64.msi AUTOSTART=0
+msiexec /i ScreenRotate-v1.1.1-x64.msi AUTOSTART=0
 ```
 
 `/qn` を付けるとサイレントインストールになります。自動起動の設定は新しいバージョンへ引き継がれないため、アップグレード時も `AUTOSTART=0` を指定してください。
@@ -52,6 +52,8 @@ msiexec /i ScreenRotate-v1.1.0-x64.msi AUTOSTART=0
 新しい MSI をインストールすると、古いバージョンが置き換わります（アップグレード）。実行中の `ScreenRotate.exe` は、アップグレードとアンインストールのときにインストーラーが終了させます。ScreenRotate は設定や状態を保存せず、ウィンドウもメッセージ専用ウィンドウだけなので、終了メッセージを送る方法は使えません。プロセスを終了させるため、トレイにアイコンが残って見える場合はマウスを重ねると消えます。
 
 アンインストールは「設定 > アプリ > インストールされているアプリ」から行います。発行元は `sotola122` と表示され、自動起動の登録も削除されます。
+
+v1.0.0 の exe を `shell:startup` のショートカットで自動起動していた場合は、MSI をインストールする前に、トレイから v1.0.0 を終了し、そのショートカットを消してください。残っていると、サインイン時に 2 つが起動し、後から起動した方はホットキーを登録できません。
 
 ### exe 単体
 
@@ -87,7 +89,7 @@ Import-Certificate -FilePath ScreenRotate-codesign.cer -CertStoreLocation Cert:\
 署名の確認は次のとおりです。
 
 ```powershell
-Get-AuthenticodeSignature .\ScreenRotate-v1.1.0-x64.msi | Format-List Status, StatusMessage, SignerCertificate
+Get-AuthenticodeSignature .\ScreenRotate-v1.1.1-x64.msi | Format-List Status, StatusMessage, SignerCertificate
 ```
 
 上のストアに証明書がない場合、`Status` は `UnknownError`（チェーンが信頼されたルートに届かない）になります。署名者の拇印が `ScreenRotate-codesign.cer.txt` の SHA-1 と一致することを確認してください。
@@ -97,7 +99,7 @@ Get-AuthenticodeSignature .\ScreenRotate-v1.1.0-x64.msi | Format-List Status, St
 リリースの `SHA256SUMS` に、各ファイルの SHA-256 が書かれています。ダウンロードしたファイルと同じフォルダで確認します。
 
 ```powershell
-Get-FileHash .\ScreenRotate-v1.1.0-x64.msi -Algorithm SHA256
+Get-FileHash .\ScreenRotate-v1.1.1-x64.msi -Algorithm SHA256
 ```
 
 出力を `SHA256SUMS` の該当行と比べてください。Linux や macOS では `sha256sum --check --ignore-missing SHA256SUMS` が使えます。
@@ -105,8 +107,8 @@ Get-FileHash .\ScreenRotate-v1.1.0-x64.msi -Algorithm SHA256
 リポジトリが公開されている間は、MSI と exe に GitHub Actions のビルド来歴の証明（attestation）も付きます。GitHub は個人アカウントの private リポジトリでは attestation を作らないので、private の間に作ったリリースには付きません（`SHA256SUMS` と署名で確認してください）。付いているリリースでは、[GitHub CLI](https://cli.github.com/) で、そのファイルがこのリポジトリのリリースワークフローで作られたことを確認できます。
 
 ```powershell
-gh attestation verify .\ScreenRotate-v1.1.0-x64.msi --repo sotola122/zig-windows-monitor-lotate
-gh attestation verify .\ScreenRotate-v1.1.0-x64.exe --repo sotola122/zig-windows-monitor-lotate
+gh attestation verify .\ScreenRotate-v1.1.1-x64.msi --repo sotola122/zig-windows-monitor-lotate
+gh attestation verify .\ScreenRotate-v1.1.1-x64.exe --repo sotola122/zig-windows-monitor-lotate
 ```
 
 ### リリースの内容
@@ -130,6 +132,17 @@ CI は push と Pull Request のたびに、署名していない MSI などを�
 |-----------|------|
 | `Ctrl` + `Alt` + `→` | 時計回りに 90° 回転 (CW) |
 | `Ctrl` + `Alt` + `←` | 反時計回りに 90° 回転 (CCW) |
+
+### ホットキーを登録できないとき
+
+ScreenRotate は 1 ユーザーにつき 1 つだけ動きます。すでに動いているときに起動すると「ScreenRotate is already running」と表示して終了します。
+
+起動時に「Ctrl+Alt+Left and Ctrl+Alt+Right are already used by another program」と表示されて終了する場合は、別のプログラムがこのホットキーを使っています。よくある原因は次の 2 つです。
+
+- 古い ScreenRotate（v1.0.0 など）が動いている。v1.0.0 には二重起動の検出がないため、v1.1.1 からは区別できません。トレイかタスクマネージャーから終了し、`shell:startup` のショートカットも消してください。
+- グラフィックドライバーの回転用ホットキー。Intel のドライバーは同じ `Ctrl` + `Alt` + 矢印キーを使います。Intel Graphics Command Center の「システム > ホットキー」でオフにしてください。
+
+片方のホットキーだけが使われているときは、警告を出して、もう片方だけで動きます。
 
 ---
 
