@@ -44,14 +44,14 @@ ScreenRotate はトレイ常駐のホットキーアプリでコマンドライ�
 自動起動を使わない場合は、インストール時にプロパティを指定します。
 
 ```powershell
-msiexec /i ScreenRotate-v1.1.3-x64.msi AUTOSTART=0
+msiexec /i ScreenRotate-v1.2.0-x64.msi AUTOSTART=0
 ```
 
 `/qn` を付けるとサイレントインストールになります。自動起動の設定は新しいバージョンへ引き継がれないため、アップグレード時も `AUTOSTART=0` を指定してください。
 
-新しい MSI をインストールすると、古いバージョンが置き換わります（アップグレード）。実行中の `ScreenRotate.exe` は、アップグレードとアンインストールのときにインストーラーが終了させます。ScreenRotate は設定や状態を保存せず、ウィンドウも画面に表示しない隠しウィンドウだけです。インストーラーはまずこの隠しウィンドウへ終了メッセージを送り、アプリは自分で終了します。応答しない場合に限り、プロセスを強制終了します（`TerminateProcess`）。強制終了したときにトレイにアイコンが残って見える場合は、マウスを重ねると消えます。
+新しい MSI をインストールすると、古いバージョンが置き換わります（アップグレード）。実行中の `ScreenRotate.exe` は、アップグレードとアンインストールのときにインストーラーが終了させます。ScreenRotate が保存する設定は「Extend new displays」の 1 つだけで、ウィンドウも画面に表示しない隠しウィンドウだけです。インストーラーはまずこの隠しウィンドウへ終了メッセージを送り、アプリは自分で終了します。応答しない場合に限り、プロセスを強制終了します（`TerminateProcess`）。強制終了したときにトレイにアイコンが残って見える場合は、マウスを重ねると消えます。
 
-アンインストールは「設定 > アプリ > インストールされているアプリ」から行います。発行元は `sotola122` と表示され、自動起動の登録も削除されます。
+アンインストールは「設定 > アプリ > インストールされているアプリ」から行います。発行元は `sotola122` と表示され、自動起動の登録も削除されます。「Extend new displays」の設定（レジストリ値 `ExtendNewDisplays`）は削除しません。アップグレードのたびに設定が消えないようにするためで、不要なら「[新しいディスプレイを拡張表示にする](#新しいディスプレイを拡張表示にする)」に書いたキーを手で削除してください。
 
 v1.0.0 の exe を `shell:startup` のショートカットで自動起動していた場合は、MSI をインストールする前に、トレイから v1.0.0 を終了し、そのショートカットを消してください。残っていると、サインイン時に 2 つが起動し、後から起動した方はホットキーを登録できません。
 
@@ -89,7 +89,7 @@ Import-Certificate -FilePath ScreenRotate-codesign.cer -CertStoreLocation Cert:\
 署名の確認は次のとおりです。
 
 ```powershell
-Get-AuthenticodeSignature .\ScreenRotate-v1.1.3-x64.msi | Format-List Status, StatusMessage, SignerCertificate
+Get-AuthenticodeSignature .\ScreenRotate-v1.2.0-x64.msi | Format-List Status, StatusMessage, SignerCertificate
 ```
 
 上のストアに証明書がない場合、`Status` は `UnknownError`（チェーンが信頼されたルートに届かない）になります。署名者の拇印が `ScreenRotate-codesign.cer.txt` の SHA-1 と一致することを確認してください。
@@ -99,7 +99,7 @@ Get-AuthenticodeSignature .\ScreenRotate-v1.1.3-x64.msi | Format-List Status, St
 リリースの `SHA256SUMS` に、各ファイルの SHA-256 が書かれています。ダウンロードしたファイルと同じフォルダで確認します。
 
 ```powershell
-Get-FileHash .\ScreenRotate-v1.1.3-x64.msi -Algorithm SHA256
+Get-FileHash .\ScreenRotate-v1.2.0-x64.msi -Algorithm SHA256
 ```
 
 出力を `SHA256SUMS` の該当行と比べてください。Linux や macOS では `sha256sum --check --ignore-missing SHA256SUMS` が使えます。
@@ -107,8 +107,8 @@ Get-FileHash .\ScreenRotate-v1.1.3-x64.msi -Algorithm SHA256
 リポジトリが公開されている間は、MSI と exe に GitHub Actions のビルド来歴の証明（attestation）も付きます。GitHub は個人アカウントの private リポジトリでは attestation を作らないので、private の間に作ったリリースには付きません（`SHA256SUMS` と署名で確認してください）。付いているリリースでは、[GitHub CLI](https://cli.github.com/) で、そのファイルがこのリポジトリのリリースワークフローで作られたことを確認できます。
 
 ```powershell
-gh attestation verify .\ScreenRotate-v1.1.3-x64.msi --repo sotola122/zig-windows-monitor-lotate
-gh attestation verify .\ScreenRotate-v1.1.3-x64.exe --repo sotola122/zig-windows-monitor-lotate
+gh attestation verify .\ScreenRotate-v1.2.0-x64.msi --repo sotola122/zig-windows-monitor-lotate
+gh attestation verify .\ScreenRotate-v1.2.0-x64.exe --repo sotola122/zig-windows-monitor-lotate
 ```
 
 ### リリースの内容
@@ -151,9 +151,19 @@ ScreenRotate が動いていても、Windows 11 は新しい通知領域のア�
 - `^` を押して、ScreenRotate のアイコンを探してください。
 - 常にタスクバーへ表示するには、「設定 > 個人用設定 > タスク バー > その他のシステム トレイ アイコン」で `ScreenRotate` をオンにします。
 - スタートメニューや exe から起動したときは「ScreenRotate is running」の通知が出ます。通知が出たら動作しています。もう一度起動すると、同じ通知をもう一度出します。
-- アイコンを右クリックするとメニューが開きます。先頭に `ScreenRotate v<バージョン>` とホットキー（`Ctrl+Alt+Right / Ctrl+Alt+Left`）が灰色で表示され、`Exit` で終了します。
+- アイコンを右クリックするとメニューが開きます。先頭に `ScreenRotate v<バージョン>` とホットキー（`Ctrl+Alt+Right / Ctrl+Alt+Left`）が灰色で表示され、続いて設定 `Extend new displays`（オンのときチェック付き。「[新しいディスプレイを拡張表示にする](#新しいディスプレイを拡張表示にする)」を参照）があり、`Exit` で終了します。
 - サインイン直後などシェルの準備ができていないときは、2 秒ごとに最大 2 分間、アイコンの追加をやり直します。Explorer を再起動したときも、アイコンを自分で追加し直します。
 - 通知が出ないときは、Windows の集中モード（応答不可）や、設定の通知が `ScreenRotate` でオフになっていないか確認してください。
+
+
+### 新しいディスプレイを拡張表示にする
+
+トレイメニューの `Extend new displays` をオンにすると、外部ディスプレイを新しくつないだときに、Windows が「複製」にしてしまった場合だけ「拡張」に切り替えます。切り替えたときは「Switched to Extend」の通知が出ます。既定はオフです。
+
+- ディスプレイの接続を検出してから約 1.5 秒待って（構成が落ち着くのを待って）、接続中のディスプレイの数が前回の確認より増えていて、かつ現在の表示モードが「複製」のときだけ動きます。
+- ディスプレイが増えていないときは何もしません。`Win` + `P` で自分で「複製」を選んだ場合や、解像度の変更、ScreenRotate 自身の回転では切り替えません。
+- 「拡張」「PC 画面のみ」「2 番目の画面のみ」になった場合も、何もしません。
+- 設定は現在のユーザーのレジストリ `HKCU\Software\sotola122\ScreenRotate` の `ExtendNewDisplays`（`REG_DWORD`、0 または 1）に保存します。起動時に読み込みます。MSI が同じキーに書く `Installed` の値は、設定を切り替えても変わりません。
 
 ---
 
@@ -280,7 +290,7 @@ zig-windows-monitor-lotate/
 | 項目 | 内容 |
 |------|------|
 | 言語 | [Zig](https://ziglang.org/) 0.14.0 |
-| API | Win32 API (user32, kernel32, shell32) |
+| API | Win32 API (user32, kernel32, shell32, advapi32) |
 | 画面回転 | `SetDisplayConfig` (CCD API) |
 | ホットキー | `RegisterHotKey` |
 | トレイアイコン | `Shell_NotifyIconW` |

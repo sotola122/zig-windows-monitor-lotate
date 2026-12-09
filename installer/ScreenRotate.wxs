@@ -41,7 +41,8 @@
     <!-- Start at sign-in is on by default; AUTOSTART=0 turns the feature off. -->
     <Property Id="AUTOSTART" Value="1" />
 
-    <!-- ScreenRotate keeps no state (only hotkeys and a tray icon), so an
+    <!-- A running ScreenRotate has nothing to save (its one setting,
+         ExtendNewDisplays, is written to the registry when it is toggled), so an
          instance that is still running is ended before files are replaced or
          removed. The app's window is a hidden top-level window, which
          EnumWindows (used by CloseApplication to find windows) returns, so
@@ -71,7 +72,10 @@
   <Fragment>
     <ComponentGroup Id="AppFiles" Directory="INSTALLFOLDER">
       <!-- One component: the files and the Start menu shortcut are installed
-           and removed together. The HKCU value is the key path (per-user rule). -->
+           and removed together. The HKCU value is the key path (per-user rule).
+           The app's own ExtendNewDisplays value in the same key is deliberately not
+           removed: a RemoveRegistryKey here also runs when a major upgrade removes
+           the old product, and would reset the setting on every upgrade. -->
       <Component Id="AppComponent" Guid="277474CE-BDE3-4118-BEE0-3062E8D864E7">
         <RegistryValue Root="HKCU" Key="Software\sotola122\ScreenRotate" Name="Installed" Type="integer" Value="1" KeyPath="yes" />
         <File Id="ScreenRotateExe" Source="$(ExePath)" Name="ScreenRotate.exe" />

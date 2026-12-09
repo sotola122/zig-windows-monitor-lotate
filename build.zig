@@ -31,6 +31,7 @@ pub fn build(b: *std.Build) void {
     // Link Win32 libraries
     exe.linkSystemLibrary("user32");
     exe.linkSystemLibrary("shell32");
+    exe.linkSystemLibrary("advapi32");
     // kernel32 is auto-linked on Windows
 
     // Add VERSIONINFO resource (helps with antivirus false positives)
