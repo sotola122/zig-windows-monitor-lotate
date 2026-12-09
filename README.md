@@ -22,18 +22,19 @@
 - **🔁 CW / CCW 両対応** — 時計回り・反時計回りの両方向
 - **📟 トレイ常駐** — システムトレイで動作、右クリックメニューで終了
 - **🪶 超軽量** — メモリ使用量約 1.1MB、バイナリサイズ 22KB
-- **🔐 署名済み** — リリースの exe と MSI はセルフサインド証明書で署名（誤検知対策）
 - **⚡ Zig 製** — ゼロ依存、C言語非依存のピュア Zig 実装
 
 ---
 
 ## インストール
 
+exe と MSI はコード署名されていません。Windows SmartScreen がダウンロードや実行時に警告を出すことがありますが、その場合は「詳細情報」をクリックし、「実行」を選んで続行してください。
+
 ### MSI インストーラー（推奨）
 
-リリースごとに、署名付きのユーザー単位 MSI `ScreenRotate-v<バージョン>-x64.msi` を配布しています。管理者権限は不要で、次をインストールします。
+リリースごとに、ユーザー単位 MSI `ScreenRotate-v<バージョン>-x64.msi` を配布しています。管理者権限は不要で、次をインストールします。
 
-- `%LOCALAPPDATA%\Programs\ScreenRotate` に `ScreenRotate.exe`、`LICENSE`、`ScreenRotate-codesign.cer`（署名用の公開証明書）
+- `%LOCALAPPDATA%\Programs\ScreenRotate` に `ScreenRotate.exe`、`LICENSE`
 - スタートメニューの `ScreenRotate` ショートカット
 - サインイン時の自動起動（既定でオン）。現在のユーザーの `HKCU\Software\Microsoft\Windows\CurrentVersion\Run` に登録します
 
@@ -58,41 +59,10 @@ v1.0.0 の exe を `shell:startup` のショートカットで自動起動して
 ### exe 単体
 
 1. [最新リリース](https://github.com/sotola122/zig-windows-monitor-lotate/releases/latest) から `ScreenRotate-v<バージョン>-x64.exe` をダウンロード
-2. 任意のフォルダに配置して実行（初回のみセキュリティ警告が出る場合があります）
+2. 任意のフォルダに配置して実行（SmartScreen の警告が出たときは「詳細情報」→「実行」）
 3. 起動すると「ScreenRotate is running」の通知が出て、システムトレイにアイコンが表示されます（見当たらないときは「[アイコンが見えないとき](#アイコンが見えないとき)」）。終了はアイコンの右クリックメニューの `Exit`
 
 自動起動したい場合は、`Win + R` で `shell:startup` を開き、`ScreenRotate.exe` のショートカットを置いてください。MSI を使えば自動起動も含めて設定されます。
-
-### 発行元を信頼する（任意）
-
-MSI と exe は、公的な認証局ではなく自分で発行した証明書で署名しています。そのため、信頼するまでは Windows が発行元を不明と表示することがあります（SmartScreen など）。信頼しなくてもインストールと実行はできます。
-
-信頼する場合は、リリースから `ScreenRotate-codesign.cer` と `ScreenRotate-codesign.cer.txt` をダウンロードします。テキストファイルには、サブジェクト、発行者、有効期間、SHA-256 と SHA-1 のフィンガープリントが書かれています。次のコマンドの出力と一致することを確認してください。
-
-```powershell
-certutil -hashfile ScreenRotate-codesign.cer SHA256
-certutil -hashfile ScreenRotate-codesign.cer SHA1
-```
-
-確認できたら、PowerShell で次を実行します。
-
-```powershell
-Import-Certificate -FilePath ScreenRotate-codesign.cer -CertStoreLocation Cert:\CurrentUser\TrustedPublisher
-Import-Certificate -FilePath ScreenRotate-codesign.cer -CertStoreLocation Cert:\CurrentUser\Root
-```
-
-- `TrustedPublisher` は、この証明書で署名されたソフトウェアを、受け入れる発行元として扱います。
-- `Root` は、この証明書を現在のユーザーの信頼されたルートにし、署名全体が有効と検証されるようにします。確認ダイアログが出ます。この証明書にたどり着くものすべてに効くため、信頼できる場合だけ実行してください。
-
-どちらもユーザー単位で、該当ストアから証明書を削除すれば元に戻せます。
-
-署名の確認は次のとおりです。
-
-```powershell
-Get-AuthenticodeSignature .\ScreenRotate-v1.2.0-x64.msi | Format-List Status, StatusMessage, SignerCertificate
-```
-
-上のストアに証明書がない場合、`Status` は `UnknownError`（チェーンが信頼されたルートに届かない）になります。署名者の拇印が `ScreenRotate-codesign.cer.txt` の SHA-1 と一致することを確認してください。
 
 ### ダウンロードの検証
 
@@ -104,7 +74,7 @@ Get-FileHash .\ScreenRotate-v1.2.0-x64.msi -Algorithm SHA256
 
 出力を `SHA256SUMS` の該当行と比べてください。Linux や macOS では `sha256sum --check --ignore-missing SHA256SUMS` が使えます。
 
-リポジトリが公開されている間は、MSI と exe に GitHub Actions のビルド来歴の証明（attestation）も付きます。GitHub は個人アカウントの private リポジトリでは attestation を作らないので、private の間に作ったリリースには付きません（`SHA256SUMS` と署名で確認してください）。付いているリリースでは、[GitHub CLI](https://cli.github.com/) で、そのファイルがこのリポジトリのリリースワークフローで作られたことを確認できます。
+リポジトリは公開されているため、今後のリリースの MSI と exe には GitHub Actions のビルド来歴の証明（attestation）も付きます。GitHub は個人アカウントの private リポジトリでは attestation を作らないので、private だった頃のリリースには付いていません（その場合は `SHA256SUMS` で確認してください）。[GitHub CLI](https://cli.github.com/) で、そのファイルがこのリポジトリのリリースワークフローで作られたことを確認できます。
 
 ```powershell
 gh attestation verify .\ScreenRotate-v1.2.0-x64.msi --repo sotola122/zig-windows-monitor-lotate
@@ -113,16 +83,15 @@ gh attestation verify .\ScreenRotate-v1.2.0-x64.exe --repo sotola122/zig-windows
 
 ### リリースの内容
 
-`v*` のタグをプッシュすると `release` ワークフローが動きます。タグが `build.zig.zon` のバージョンと一致することと、CI と同じ検査（`zig fmt`、ロジックテスト、Windows 上のテスト、ビルド、MSI の生成）を確認してから、exe と MSI に署名し、**下書き**の GitHub リリースを作ります（自動では公開しません）。アセットは次のとおりです。
+`v*` のタグをプッシュすると `release` ワークフローが動きます。タグが `build.zig.zon` のバージョンと一致することと、CI と同じ検査（`zig fmt`、ロジックテスト、Windows 上のテスト、ビルド、MSI の生成）を確認してから、**下書き**の GitHub リリースを作ります（自動では公開しません）。アセットは次のとおりです。
 
-- `ScreenRotate-v<バージョン>-x64.msi`（署名済み）
-- `ScreenRotate-v<バージョン>-x64.exe`（署名済み）
-- `ScreenRotate-v<バージョン>-x64-debug.zip`（Debug ビルドの exe と pdb。署名なし）
-- `ScreenRotate-codesign.cer` と `ScreenRotate-codesign.cer.txt`（公開証明書とそのフィンガープリント）
+- `ScreenRotate-v<バージョン>-x64.msi`
+- `ScreenRotate-v<バージョン>-x64.exe`
+- `ScreenRotate-v<バージョン>-x64-debug.zip`（Debug ビルドの exe と pdb）
 - `SHA256SUMS`
 - `LICENSE`
 
-CI は push と Pull Request のたびに、署名していない MSI などをワークフローのアーティファクトとしてアップロードします。動作確認用で、配布には使いません。
+CI は push と Pull Request のたびに、MSI などをワークフローのアーティファクトとしてアップロードします。動作確認用で、配布には使いません。
 
 ---
 
@@ -295,15 +264,14 @@ zig-windows-monitor-lotate/
 | ホットキー | `RegisterHotKey` |
 | トレイアイコン | `Shell_NotifyIconW` |
 | CI/CD | GitHub Actions |
-| 署名 | signtool + 自己署名証明書（リリースワークフローのみ） |
 | インストーラー | WiX Toolset v5 (MSI) |
 
 ---
 
 ## 🔒 セキュリティ注意事項
 
-- 自己署名証明書で署名されています（ルートCA認証局による署名ではありません）。信頼する手順と確認方法は「インストール」を参照してください
-- 署名用の秘密鍵はリポジトリに含まれません。GitHub Actions のシークレットにのみあります
+- exe と MSI はコード署名されていません。Windows SmartScreen が警告を出すことがあります（「詳細情報」→「実行」で続行できます）
+- リポジトリに秘密鍵や PFX は含まれません（コード署名は行いません）。配布物は `SHA256SUMS` と `gh attestation verify` で確認できます
 - 一部のセキュリティソフト（特にSymantec Endpoint Protection等）が初回のみ警告することがあります
 - ご自身の責任でご使用ください
 

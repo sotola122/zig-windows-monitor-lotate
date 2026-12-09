@@ -4,11 +4,10 @@
 
     wix build installer/ScreenRotate.wxs -arch x64 -ext WixToolset.Util.wixext
       -o ScreenRotate.msi -d Version=1.1.0 -d ExePath=path\to\ScreenRotate.exe
-      -d RepoRoot=. [-d CertPath=path\to\ScreenRotate-codesign.cer]
+      -d RepoRoot=.
 
-  Version must be numeric (x.y.z) and comes from build.zig.zon. CertPath is
-  only passed for a signed release; without it the .cer file is not part of
-  the package. WixToolset.Util.wixext must match the wix CLI version
+  Version must be numeric (x.y.z) and comes from build.zig.zon.
+  WixToolset.Util.wixext must match the wix CLI version
   (`wix extension add -g WixToolset.Util.wixext/5.0.2`).
 
   Install options (no UI; pass them on the msiexec command line):
@@ -80,9 +79,6 @@
         <RegistryValue Root="HKCU" Key="Software\sotola122\ScreenRotate" Name="Installed" Type="integer" Value="1" KeyPath="yes" />
         <File Id="ScreenRotateExe" Source="$(ExePath)" Name="ScreenRotate.exe" />
         <File Id="LicenseFile" Source="$(RepoRoot)\LICENSE" Name="LICENSE" />
-<?ifdef CertPath ?>
-        <File Id="CodeSignCert" Source="$(CertPath)" Name="ScreenRotate-codesign.cer" />
-<?endif?>
         <RemoveFolder Id="RemoveInstallFolder" Directory="INSTALLFOLDER" On="uninstall" />
         <RemoveFolder Id="RemoveProgramsDir" Directory="ProgramsDir" On="uninstall" />
         <Shortcut Id="ScreenRotateShortcut" Directory="ProgramMenuFolder" Name="ScreenRotate" Description="Display rotation utility (Ctrl+Alt+Right / Ctrl+Alt+Left)" Target="[#ScreenRotateExe]" WorkingDirectory="INSTALLFOLDER" />

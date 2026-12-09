@@ -10,9 +10,9 @@ permissions:
 
 jobs:
   # Fail early, before any build: the tag must be v<version> from build.zig.zon
-  # (the same version resources/app.rc carries) and the signing secrets must exist.
+  # (the same version resources/app.rc carries).
   verify:
-    name: tag and secrets
+    name: tag
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
@@ -21,17 +21,6 @@ jobs:
         env:
           TAG: ${{ github.ref_name }}
         run: .github/scripts/check-version.sh "$TAG"
-      - name: Require the code-signing secrets
-        env:
-          WINDOWS_SIGN_PFX_BASE64: ${{ secrets.WINDOWS_SIGN_PFX_BASE64 }}
-          WINDOWS_SIGN_PFX_PASSWORD: ${{ secrets.WINDOWS_SIGN_PFX_PASSWORD }}
-        run: |
-          for name in WINDOWS_SIGN_PFX_BASE64 WINDOWS_SIGN_PFX_PASSWORD; do
-            if [[ -z "${!name}" ]]; then
-              echo "::error::The repository secret $name is not set. A release needs it to sign the Windows files."
-              exit 1
-            fi
-          done
 
   # Packaging waits for the same gate as CI: no release from a red tree.
   gate:
@@ -40,7 +29,7 @@ jobs:
     uses: ./.github/workflows/ci.yml
 
   package:
-    name: build and sign (windows)
+    name: build and package (windows)
     needs: [gate]
     runs-on: windows-latest
     timeout-minutes: 30
@@ -50,27 +39,11 @@ jobs:
       - uses: actions/checkout@v7
       - uses: ./.github/actions/setup-zig
       - uses: ./.github/actions/build-windows
-      - name: Sign ScreenRotate.exe and export the public certificate
-        shell: pwsh
-        env:
-          WINDOWS_SIGN_PFX_BASE64: ${{ secrets.WINDOWS_SIGN_PFX_BASE64 }}
-          WINDOWS_SIGN_PFX_PASSWORD: ${{ secrets.WINDOWS_SIGN_PFX_PASSWORD }}
-        run: .github/scripts/sign.ps1 -Files dist/ScreenRotate.exe -CertOut dist/ScreenRotate-codesign.cer
-      - name: Write the certificate fingerprints
-        shell: pwsh
-        run: .github/scripts/cert-info.ps1 -Cert dist/ScreenRotate-codesign.cer -Out dist/ScreenRotate-codesign.cer.txt
       - uses: ./.github/actions/build-msi
         with:
           exe: dist/ScreenRotate.exe
           out: dist/ScreenRotate-x64.msi
-          cert: dist/ScreenRotate-codesign.cer
-      - name: Sign the MSI
-        shell: pwsh
-        env:
-          WINDOWS_SIGN_PFX_BASE64: ${{ secrets.WINDOWS_SIGN_PFX_BASE64 }}
-          WINDOWS_SIGN_PFX_PASSWORD: ${{ secrets.WINDOWS_SIGN_PFX_PASSWORD }}
-        run: .github/scripts/sign.ps1 -Files dist/ScreenRotate-x64.msi
-      # The Debug exe and its pdb are a debug asset and are not signed.
+      # The Debug exe and its pdb are a separate debug asset.
       - name: Stage the release assets
         shell: pwsh
         run: |
@@ -78,7 +51,7 @@ jobs:
           Copy-Item dist/ScreenRotate-x64.msi "assets/ScreenRotate-$env:TAG-x64.msi"
           Copy-Item dist/ScreenRotate.exe "assets/ScreenRotate-$env:TAG-x64.exe"
           Compress-Archive -Path dist-debug/ScreenRotate.exe, dist-debug/ScreenRotate.pdb -DestinationPath "assets/ScreenRotate-$env:TAG-x64-debug.zip"
-          Copy-Item dist/ScreenRotate-codesign.cer, dist/ScreenRotate-codesign.cer.txt, LICENSE assets/
+          Copy-Item LICENSE assets/
           Get-ChildItem assets | Format-Table Name, Length
       - uses: actions/upload-artifact@v7
         with:
@@ -86,7 +59,7 @@ jobs:
           path: assets/
           if-no-files-found: error
 
-  # Only this job gets the OIDC and attestation permissions, and it never sees the signing secrets.
+  # Only this job gets the OIDC and attestation permissions.
   # GitHub refuses attestations for user-owned private repositories, so the job runs only
   # once the repository is public.
   attest:
@@ -141,7 +114,7 @@ jobs:
           TAG: ${{ github.ref_name }}
         run: |
           set -euo pipefail
-          for f in "ScreenRotate-$TAG-x64.msi" "ScreenRotate-$TAG-x64.exe" "ScreenRotate-$TAG-x64-debug.zip" ScreenRotate-codesign.cer ScreenRotate-codesign.cer.txt LICENSE; do
+          for f in "ScreenRotate-$TAG-x64.msi" "ScreenRotate-$TAG-x64.exe" "ScreenRotate-$TAG-x64-debug.zip" LICENSE; do
             test -f "assets/$f" || { echo "::error::missing release asset $f"; exit 1; }
           done
           # SHA256SUMS covers every other release asset.

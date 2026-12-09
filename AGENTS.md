@@ -6,7 +6,7 @@
 
 - Zig 0.14.0 (`minimum_zig_version` in `build.zig.zon`; CI pins the same release in `.github/actions/setup-zig`).
 - Lean 4 through elan, only to touch `formal/` (`formal/lean-toolchain` pins `v4.36.0`).
-- The Windows target cross-compiles from Linux (`-Dtarget=x86_64-windows`) but cannot run there. WiX, signtool, and the Win32 struct tests run only on the Windows runner.
+- The Windows target cross-compiles from Linux (`-Dtarget=x86_64-windows`) but cannot run there. WiX and the Win32 struct tests run only on the Windows runner.
 
 ## Required checks
 
@@ -56,9 +56,9 @@ Lean 4 models of `logic.zig` live in `formal/` (`.github/workflows/lean.yml`): `
 ## Releases
 
 Releases are cut from the version in `build.zig.zon`, so bump it first and keep `resources/app.rc` in step.
-- Release tags must be `v<version>` with the version from `build.zig.zon`. `.github/workflows/release.yml` checks this first (`.github/scripts/check-version.sh`), together with the two signing secrets, and runs the whole `ci.yml` as its gate. CI runs the same version check against `resources/app.rc` on every push.
-- A tag push builds ReleaseSmall and Debug, signs the exe and the MSI, attests the exe and MSI (`gh attestation verify`) when the repository is public (GitHub refuses attestations for user-owned private repositories, so the `attest` job is skipped while it is private), and creates a **draft** GitHub release. It never publishes. The assets are `ScreenRotate-v<version>-x64.msi`, `ScreenRotate-v<version>-x64.exe`, `ScreenRotate-v<version>-x64-debug.zip` (Debug exe and pdb, unsigned), `ScreenRotate-codesign.cer`, `ScreenRotate-codesign.cer.txt`, `SHA256SUMS` and `LICENSE`.
-- Signing uses the repository secrets `WINDOWS_SIGN_PFX_BASE64` (the PFX, base64) and `WINDOWS_SIGN_PFX_PASSWORD`. Only `.github/scripts/sign.ps1` touches them; it writes the PFX to a temp file and deletes it. Never commit a PFX or any private key (`*.pfx` is in `.gitignore`); `ci.yml` signs throwaway copies with an ephemeral certificate so the signing script is exercised on every run.
+- Release tags must be `v<version>` with the version from `build.zig.zon`. `.github/workflows/release.yml` checks this first (`.github/scripts/check-version.sh`) and runs the whole `ci.yml` as its gate. CI runs the same version check against `resources/app.rc` on every push.
+- A tag push builds ReleaseSmall and Debug, attests the exe and MSI (`gh attestation verify`) when the repository is public (GitHub refuses attestations for user-owned private repositories, so the `attest` job is skipped while it is private), and creates a **draft** GitHub release. It never publishes. The assets are `ScreenRotate-v<version>-x64.msi`, `ScreenRotate-v<version>-x64.exe`, `ScreenRotate-v<version>-x64-debug.zip` (Debug exe and pdb), `SHA256SUMS` and `LICENSE`.
+- There is no code signing: no PFX, private key, or signing certificate ever goes in the repository or into the build. `WINDOWS_SIGN_PFX_BASE64` and `WINDOWS_SIGN_PFX_PASSWORD` are no longer used.
 - Never change `UpgradeCode` in `installer/ScreenRotate.wxs`: a new value turns every later MSI into a different product and upgrades stop replacing old installs. The MSI version is passed in as `-d Version=` from `build.zig.zon` by `build-msi.ps1`; do not write it in the `.wxs`.
 - The MSI is per-user (no admin, `%LOCALAPPDATA%\Programs\ScreenRotate`) and registers `HKCU\...\Run` (with `--autostart`) through the `AutoStart` feature (on by default, `AUTOSTART=0` turns it off). A running `ScreenRotate.exe` is ended by `util:CloseApplication`: its close message reaches the hidden window (`WM_CLOSE` destroys it and the app exits), and `TerminateProcess` is the fallback.
 - Zig and WiX versions are pinned by hand (`.github/actions/setup-zig` with the archive SHA-256 values, `.github/actions/build-msi` with WiX and `WixToolset.Util.wixext` 5.0.2). Dependabot only updates the GitHub Actions; there is no Zig ecosystem.
