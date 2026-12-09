@@ -88,7 +88,8 @@ jobs:
               for ($i = 0; $i -lt 50 -and $hwnd -eq [IntPtr]::Zero; $i++) {
                 if ($p.HasExited) { throw "${name}: exited early with code $($p.ExitCode)" }
                 Start-Sleep -Milliseconds 200
-                $hwnd = [Smoke.Win]::FindWindowW('ScreenRotateHW', $null)
+                # PowerShell turns $null into "" for a string parameter; [NullString] passes a real NULL.
+                $hwnd = [Smoke.Win]::FindWindowW('ScreenRotateHW', [NullString]::Value)
               }
               if ($hwnd -eq [IntPtr]::Zero) { throw "${name}: window ScreenRotateHW not found within 10 s" }
               & $steps $hwnd
