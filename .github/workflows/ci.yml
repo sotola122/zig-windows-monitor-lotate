@@ -52,28 +52,87 @@ jobs:
       - name: Tests
         run: zig build test
       - uses: ./.github/actions/build-windows
-      # The MSI built here is unsigned; only the release workflow signs with the real certificate.
+      # Smoke test of the Debug exe on the runner, which has no display to
+      # connect: it starts with --autostart, takes WM_DISPLAYCHANGE (setting
+      # off, then ExtendNewDisplays=1 written), and must leave with exit code 0
+      # after WM_CLOSE. A second start reads the saved setting (on) and takes
+      # one more WM_DISPLAYCHANGE. The messages are 2 s start delay + 1.5 s
+      # debounce away from the check, hence the wait. screenrotator.log is
+      # locked while the exe runs, so it is copied and printed after it ends.
+      - name: Smoke test the Debug exe (WM_DISPLAYCHANGE, setting, WM_CLOSE)
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          Add-Type -Namespace Smoke -Name Win -MemberDefinition @'
+          [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern IntPtr FindWindowW(string cls, string title);
+          [DllImport("user32.dll")] public static extern bool PostMessageW(IntPtr hwnd, uint msg, IntPtr wParam, IntPtr lParam);
+          '@
+          $WM_DISPLAYCHANGE = 0x007E
+          $WM_CLOSE = 0x0010
+          $dir = Join-Path $env:RUNNER_TEMP 'smoke'
+          New-Item -ItemType Directory -Force $dir | Out-Null
+          Copy-Item dist-debug/ScreenRotate.exe $dir
+          $reg = 'HKCU:\Software\sotola122\ScreenRotate'
+
+          function Send-Message($hwnd, $msg, $wParam, $lParam) {
+            if (-not [Smoke.Win]::PostMessageW($hwnd, $msg, [IntPtr]$wParam, [IntPtr]$lParam)) { throw "PostMessageW(0x$($msg.ToString('X'))) failed" }
+          }
+
+          # Runs the exe once. $steps gets the window handle and posts its messages.
+          function Invoke-Smoke($name, $steps, $expect) {
+            $log = Join-Path $dir "$name.log"
+            $p = Start-Process -FilePath (Join-Path $dir 'ScreenRotate.exe') -ArgumentList '--autostart' -PassThru
+            $null = $p.Handle
+            try {
+              $hwnd = [IntPtr]::Zero
+              for ($i = 0; $i -lt 50 -and $hwnd -eq [IntPtr]::Zero; $i++) {
+                if ($p.HasExited) { throw "${name}: exited early with code $($p.ExitCode)" }
+                Start-Sleep -Milliseconds 200
+                # PowerShell turns $null into "" for a string parameter; [NullString] passes a real NULL.
+                $hwnd = [Smoke.Win]::FindWindowW('ScreenRotateHW', [NullString]::Value)
+              }
+              if ($hwnd -eq [IntPtr]::Zero) { throw "${name}: window ScreenRotateHW not found within 10 s" }
+              & $steps $hwnd
+              Start-Sleep -Seconds 6
+              Send-Message $hwnd $WM_CLOSE 0 0
+              if (-not $p.WaitForExit(10000)) { throw "${name}: still running 10 s after WM_CLOSE" }
+              if ($p.ExitCode -ne 0) { throw "${name}: exit code $($p.ExitCode), expected 0" }
+            } finally {
+              if (-not $p.HasExited) { $p.Kill() }
+              $p.WaitForExit()
+              Copy-Item (Join-Path $dir 'screenrotator.log') $log -ErrorAction SilentlyContinue
+              Write-Host "::group::${name}: screenrotator.log"
+              if (Test-Path $log) { Get-Content $log } else { Write-Host '(no log)' }
+              Write-Host '::endgroup::'
+            }
+            foreach ($text in $expect) {
+              if (-not (Select-String -Path $log -Pattern $text -SimpleMatch -Quiet)) { throw "${name}: the log has no line with '$text'" }
+            }
+          }
+
+          Remove-ItemProperty -Path $reg -Name ExtendNewDisplays -ErrorAction SilentlyContinue
+          try {
+            # Display change with the setting off, then the setting written and another display change.
+            Invoke-Smoke 'setting-off' {
+              param($h)
+              Send-Message $h $WM_DISPLAYCHANGE 32 (1920 + 1080 * 65536)
+              New-Item -Path $reg -Force | Out-Null
+              Set-ItemProperty -Path $reg -Name ExtendNewDisplays -Type DWord -Value 1
+              Send-Message $h $WM_DISPLAYCHANGE 32 (1920 + 1080 * 65536)
+            } @('Extend new displays: off', 'extend check:')
+            # The saved setting is read at start.
+            Invoke-Smoke 'setting-on' {
+              param($h)
+              Send-Message $h $WM_DISPLAYCHANGE 32 (1920 + 1080 * 65536)
+            } @('Extend new displays: on', 'extend check:')
+          } finally {
+            Remove-ItemProperty -Path $reg -Name ExtendNewDisplays -ErrorAction SilentlyContinue
+          }
+      # The MSI built here is a test artifact; releases build their own.
       - uses: ./.github/actions/build-msi
         with:
           exe: dist/ScreenRotate.exe
           out: dist/ScreenRotate-x64.msi
-      # Self-test of the signing path with an ephemeral certificate. The signed
-      # copies stay in RUNNER_TEMP and are not uploaded.
-      - name: Create an ephemeral signing certificate
-        shell: pwsh
-        run: |
-          $work = Join-Path $env:RUNNER_TEMP 'sign-test'
-          New-Item -ItemType Directory -Force $work | Out-Null
-          Copy-Item dist/ScreenRotate.exe, dist/ScreenRotate-x64.msi $work
-          .github/scripts/new-test-cert.ps1 -EnvFile $env:GITHUB_ENV
-          # The new variables are visible to the next step only.
-          "SIGN_TEST_DIR=$work" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
-      - name: Sign the test copies
-        shell: pwsh
-        run: |
-          $files = Get-ChildItem $env:SIGN_TEST_DIR -File | ForEach-Object FullName
-          .github/scripts/sign.ps1 -Files $files -CertOut (Join-Path $env:SIGN_TEST_DIR 'test.cer')
-          .github/scripts/cert-info.ps1 -Cert (Join-Path $env:SIGN_TEST_DIR 'test.cer') -Out (Join-Path $env:SIGN_TEST_DIR 'test.cer.txt')
       - uses: actions/upload-artifact@v7
         with:
           name: ScreenRotate-windows-x64

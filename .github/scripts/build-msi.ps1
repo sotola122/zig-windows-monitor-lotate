@@ -5,14 +5,12 @@
 
 .DESCRIPTION
   The version is read from build.zig.zon (the single source of truth) and must
-  be numeric x.y.z, as the MSI ProductVersion requires. Pass -Cert to ship the
-  public code-signing certificate in the install folder (signed releases only).
+  be numeric x.y.z, as the MSI ProductVersion requires.
 #>
 [CmdletBinding()]
 param(
   [Parameter(Mandatory = $true)][string] $Exe,
-  [Parameter(Mandatory = $true)][string] $Out,
-  [string] $Cert
+  [Parameter(Mandatory = $true)][string] $Out
 )
 
 $ErrorActionPreference = 'Stop'
@@ -24,7 +22,6 @@ $version = $line.Matches[0].Groups[1].Value
 Write-Host "MSI version: $version"
 
 $defs = @('-d', "Version=$version", '-d', "ExePath=$((Resolve-Path -LiteralPath $Exe).Path)", '-d', "RepoRoot=$root")
-if ($Cert) { $defs += @('-d', "CertPath=$((Resolve-Path -LiteralPath $Cert).Path)") }
 
 wix build (Join-Path $root 'installer\ScreenRotate.wxs') -arch x64 -ext WixToolset.Util.wixext -o $Out @defs
 if ($LASTEXITCODE -ne 0) { throw "wix build failed with exit code $LASTEXITCODE" }

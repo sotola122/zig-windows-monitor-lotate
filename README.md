@@ -22,18 +22,19 @@
 - **🔁 CW / CCW 両対応** — 時計回り・反時計回りの両方向
 - **📟 トレイ常駐** — システムトレイで動作、右クリックメニューで終了
 - **🪶 超軽量** — メモリ使用量約 1.1MB、バイナリサイズ 22KB
-- **🔐 署名済み** — リリースの exe と MSI はセルフサインド証明書で署名（誤検知対策）
 - **⚡ Zig 製** — ゼロ依存、C言語非依存のピュア Zig 実装
 
 ---
 
 ## インストール
 
+exe と MSI はコード署名されていません。Windows SmartScreen がダウンロードや実行時に警告を出すことがありますが、その場合は「詳細情報」をクリックし、「実行」を選んで続行してください。
+
 ### MSI インストーラー（推奨）
 
-リリースごとに、署名付きのユーザー単位 MSI `ScreenRotate-v<バージョン>-x64.msi` を配布しています。管理者権限は不要で、次をインストールします。
+リリースごとに、ユーザー単位 MSI `ScreenRotate-v<バージョン>-x64.msi` を配布しています。管理者権限は不要で、次をインストールします。
 
-- `%LOCALAPPDATA%\Programs\ScreenRotate` に `ScreenRotate.exe`、`LICENSE`、`ScreenRotate-codesign.cer`（署名用の公開証明書）
+- `%LOCALAPPDATA%\Programs\ScreenRotate` に `ScreenRotate.exe`、`LICENSE`
 - スタートメニューの `ScreenRotate` ショートカット
 - サインイン時の自動起動（既定でオン）。現在のユーザーの `HKCU\Software\Microsoft\Windows\CurrentVersion\Run` に登録します
 
@@ -44,85 +45,53 @@ ScreenRotate はトレイ常駐のホットキーアプリでコマンドライ�
 自動起動を使わない場合は、インストール時にプロパティを指定します。
 
 ```powershell
-msiexec /i ScreenRotate-v1.1.3-x64.msi AUTOSTART=0
+msiexec /i ScreenRotate-v1.2.0-x64.msi AUTOSTART=0
 ```
 
 `/qn` を付けるとサイレントインストールになります。自動起動の設定は新しいバージョンへ引き継がれないため、アップグレード時も `AUTOSTART=0` を指定してください。
 
-新しい MSI をインストールすると、古いバージョンが置き換わります（アップグレード）。実行中の `ScreenRotate.exe` は、アップグレードとアンインストールのときにインストーラーが終了させます。ScreenRotate は設定や状態を保存せず、ウィンドウも画面に表示しない隠しウィンドウだけです。インストーラーはまずこの隠しウィンドウへ終了メッセージを送り、アプリは自分で終了します。応答しない場合に限り、プロセスを強制終了します（`TerminateProcess`）。強制終了したときにトレイにアイコンが残って見える場合は、マウスを重ねると消えます。
+新しい MSI をインストールすると、古いバージョンが置き換わります（アップグレード）。実行中の `ScreenRotate.exe` は、アップグレードとアンインストールのときにインストーラーが終了させます。ScreenRotate が保存する設定は「Extend new displays」の 1 つだけで、ウィンドウも画面に表示しない隠しウィンドウだけです。インストーラーはまずこの隠しウィンドウへ終了メッセージを送り、アプリは自分で終了します。応答しない場合に限り、プロセスを強制終了します（`TerminateProcess`）。強制終了したときにトレイにアイコンが残って見える場合は、マウスを重ねると消えます。
 
-アンインストールは「設定 > アプリ > インストールされているアプリ」から行います。発行元は `sotola122` と表示され、自動起動の登録も削除されます。
+アンインストールは「設定 > アプリ > インストールされているアプリ」から行います。発行元は `sotola122` と表示され、自動起動の登録も削除されます。「Extend new displays」の設定（レジストリ値 `ExtendNewDisplays`）は削除しません。アップグレードのたびに設定が消えないようにするためで、不要なら「[新しいディスプレイを拡張表示にする](#新しいディスプレイを拡張表示にする)」に書いたキーを手で削除してください。
 
 v1.0.0 の exe を `shell:startup` のショートカットで自動起動していた場合は、MSI をインストールする前に、トレイから v1.0.0 を終了し、そのショートカットを消してください。残っていると、サインイン時に 2 つが起動し、後から起動した方はホットキーを登録できません。
 
 ### exe 単体
 
 1. [最新リリース](https://github.com/sotola122/zig-windows-monitor-lotate/releases/latest) から `ScreenRotate-v<バージョン>-x64.exe` をダウンロード
-2. 任意のフォルダに配置して実行（初回のみセキュリティ警告が出る場合があります）
+2. 任意のフォルダに配置して実行（SmartScreen の警告が出たときは「詳細情報」→「実行」）
 3. 起動すると「ScreenRotate is running」の通知が出て、システムトレイにアイコンが表示されます（見当たらないときは「[アイコンが見えないとき](#アイコンが見えないとき)」）。終了はアイコンの右クリックメニューの `Exit`
 
 自動起動したい場合は、`Win + R` で `shell:startup` を開き、`ScreenRotate.exe` のショートカットを置いてください。MSI を使えば自動起動も含めて設定されます。
-
-### 発行元を信頼する（任意）
-
-MSI と exe は、公的な認証局ではなく自分で発行した証明書で署名しています。そのため、信頼するまでは Windows が発行元を不明と表示することがあります（SmartScreen など）。信頼しなくてもインストールと実行はできます。
-
-信頼する場合は、リリースから `ScreenRotate-codesign.cer` と `ScreenRotate-codesign.cer.txt` をダウンロードします。テキストファイルには、サブジェクト、発行者、有効期間、SHA-256 と SHA-1 のフィンガープリントが書かれています。次のコマンドの出力と一致することを確認してください。
-
-```powershell
-certutil -hashfile ScreenRotate-codesign.cer SHA256
-certutil -hashfile ScreenRotate-codesign.cer SHA1
-```
-
-確認できたら、PowerShell で次を実行します。
-
-```powershell
-Import-Certificate -FilePath ScreenRotate-codesign.cer -CertStoreLocation Cert:\CurrentUser\TrustedPublisher
-Import-Certificate -FilePath ScreenRotate-codesign.cer -CertStoreLocation Cert:\CurrentUser\Root
-```
-
-- `TrustedPublisher` は、この証明書で署名されたソフトウェアを、受け入れる発行元として扱います。
-- `Root` は、この証明書を現在のユーザーの信頼されたルートにし、署名全体が有効と検証されるようにします。確認ダイアログが出ます。この証明書にたどり着くものすべてに効くため、信頼できる場合だけ実行してください。
-
-どちらもユーザー単位で、該当ストアから証明書を削除すれば元に戻せます。
-
-署名の確認は次のとおりです。
-
-```powershell
-Get-AuthenticodeSignature .\ScreenRotate-v1.1.3-x64.msi | Format-List Status, StatusMessage, SignerCertificate
-```
-
-上のストアに証明書がない場合、`Status` は `UnknownError`（チェーンが信頼されたルートに届かない）になります。署名者の拇印が `ScreenRotate-codesign.cer.txt` の SHA-1 と一致することを確認してください。
 
 ### ダウンロードの検証
 
 リリースの `SHA256SUMS` に、各ファイルの SHA-256 が書かれています。ダウンロードしたファイルと同じフォルダで確認します。
 
 ```powershell
-Get-FileHash .\ScreenRotate-v1.1.3-x64.msi -Algorithm SHA256
+Get-FileHash .\ScreenRotate-v1.2.0-x64.msi -Algorithm SHA256
 ```
 
 出力を `SHA256SUMS` の該当行と比べてください。Linux や macOS では `sha256sum --check --ignore-missing SHA256SUMS` が使えます。
 
-リポジトリが公開されている間は、MSI と exe に GitHub Actions のビルド来歴の証明（attestation）も付きます。GitHub は個人アカウントの private リポジトリでは attestation を作らないので、private の間に作ったリリースには付きません（`SHA256SUMS` と署名で確認してください）。付いているリリースでは、[GitHub CLI](https://cli.github.com/) で、そのファイルがこのリポジトリのリリースワークフローで作られたことを確認できます。
+リポジトリは公開されているため、今後のリリースの MSI と exe には GitHub Actions のビルド来歴の証明（attestation）も付きます。GitHub は個人アカウントの private リポジトリでは attestation を作らないので、private だった頃のリリースには付いていません（その場合は `SHA256SUMS` で確認してください）。[GitHub CLI](https://cli.github.com/) で、そのファイルがこのリポジトリのリリースワークフローで作られたことを確認できます。
 
 ```powershell
-gh attestation verify .\ScreenRotate-v1.1.3-x64.msi --repo sotola122/zig-windows-monitor-lotate
-gh attestation verify .\ScreenRotate-v1.1.3-x64.exe --repo sotola122/zig-windows-monitor-lotate
+gh attestation verify .\ScreenRotate-v1.2.0-x64.msi --repo sotola122/zig-windows-monitor-lotate
+gh attestation verify .\ScreenRotate-v1.2.0-x64.exe --repo sotola122/zig-windows-monitor-lotate
 ```
 
 ### リリースの内容
 
-`v*` のタグをプッシュすると `release` ワークフローが動きます。タグが `build.zig.zon` のバージョンと一致することと、CI と同じ検査（`zig fmt`、ロジックテスト、Windows 上のテスト、ビルド、MSI の生成）を確認してから、exe と MSI に署名し、**下書き**の GitHub リリースを作ります（自動では公開しません）。アセットは次のとおりです。
+`v*` のタグをプッシュすると `release` ワークフローが動きます。タグが `build.zig.zon` のバージョンと一致することと、CI と同じ検査（`zig fmt`、ロジックテスト、Windows 上のテスト、ビルド、MSI の生成）を確認してから、**下書き**の GitHub リリースを作ります（自動では公開しません）。アセットは次のとおりです。
 
-- `ScreenRotate-v<バージョン>-x64.msi`（署名済み）
-- `ScreenRotate-v<バージョン>-x64.exe`（署名済み）
-- `ScreenRotate-v<バージョン>-x64-debug.zip`（Debug ビルドの exe と pdb。署名なし）
-- `ScreenRotate-codesign.cer` と `ScreenRotate-codesign.cer.txt`（公開証明書とそのフィンガープリント）
+- `ScreenRotate-v<バージョン>-x64.msi`
+- `ScreenRotate-v<バージョン>-x64.exe`
+- `ScreenRotate-v<バージョン>-x64-debug.zip`（Debug ビルドの exe と pdb）
 - `SHA256SUMS`
 - `LICENSE`
 
-CI は push と Pull Request のたびに、署名していない MSI などをワークフローのアーティファクトとしてアップロードします。動作確認用で、配布には使いません。
+CI は push と Pull Request のたびに、MSI などをワークフローのアーティファクトとしてアップロードします。動作確認用で、配布には使いません。
 
 ---
 
@@ -151,9 +120,19 @@ ScreenRotate が動いていても、Windows 11 は新しい通知領域のア�
 - `^` を押して、ScreenRotate のアイコンを探してください。
 - 常にタスクバーへ表示するには、「設定 > 個人用設定 > タスク バー > その他のシステム トレイ アイコン」で `ScreenRotate` をオンにします。
 - スタートメニューや exe から起動したときは「ScreenRotate is running」の通知が出ます。通知が出たら動作しています。もう一度起動すると、同じ通知をもう一度出します。
-- アイコンを右クリックするとメニューが開きます。先頭に `ScreenRotate v<バージョン>` とホットキー（`Ctrl+Alt+Right / Ctrl+Alt+Left`）が灰色で表示され、`Exit` で終了します。
+- アイコンを右クリックするとメニューが開きます。先頭に `ScreenRotate v<バージョン>` とホットキー（`Ctrl+Alt+Right / Ctrl+Alt+Left`）が灰色で表示され、続いて設定 `Extend new displays`（オンのときチェック付き。「[新しいディスプレイを拡張表示にする](#新しいディスプレイを拡張表示にする)」を参照）があり、`Exit` で終了します。
 - サインイン直後などシェルの準備ができていないときは、2 秒ごとに最大 2 分間、アイコンの追加をやり直します。Explorer を再起動したときも、アイコンを自分で追加し直します。
 - 通知が出ないときは、Windows の集中モード（応答不可）や、設定の通知が `ScreenRotate` でオフになっていないか確認してください。
+
+
+### 新しいディスプレイを拡張表示にする
+
+トレイメニューの `Extend new displays` をオンにすると、外部ディスプレイを新しくつないだときに、Windows が「複製」にしてしまった場合だけ「拡張」に切り替えます。切り替えたときは「Switched to Extend」の通知が出ます。既定はオフです。
+
+- ディスプレイの接続を検出してから約 1.5 秒待って（構成が落ち着くのを待って）、接続中のディスプレイの数が前回の確認より増えていて、かつ現在の表示モードが「複製」のときだけ動きます。
+- ディスプレイが増えていないときは何もしません。`Win` + `P` で自分で「複製」を選んだ場合や、解像度の変更、ScreenRotate 自身の回転では切り替えません。
+- 「拡張」「PC 画面のみ」「2 番目の画面のみ」になった場合も、何もしません。
+- 設定は現在のユーザーのレジストリ `HKCU\Software\sotola122\ScreenRotate` の `ExtendNewDisplays`（`REG_DWORD`、0 または 1）に保存します。起動時に読み込みます。MSI が同じキーに書く `Installed` の値は、設定を切り替えても変わりません。
 
 ---
 
@@ -280,20 +259,19 @@ zig-windows-monitor-lotate/
 | 項目 | 内容 |
 |------|------|
 | 言語 | [Zig](https://ziglang.org/) 0.14.0 |
-| API | Win32 API (user32, kernel32, shell32) |
+| API | Win32 API (user32, kernel32, shell32, advapi32) |
 | 画面回転 | `SetDisplayConfig` (CCD API) |
 | ホットキー | `RegisterHotKey` |
 | トレイアイコン | `Shell_NotifyIconW` |
 | CI/CD | GitHub Actions |
-| 署名 | signtool + 自己署名証明書（リリースワークフローのみ） |
 | インストーラー | WiX Toolset v5 (MSI) |
 
 ---
 
 ## 🔒 セキュリティ注意事項
 
-- 自己署名証明書で署名されています（ルートCA認証局による署名ではありません）。信頼する手順と確認方法は「インストール」を参照してください
-- 署名用の秘密鍵はリポジトリに含まれません。GitHub Actions のシークレットにのみあります
+- exe と MSI はコード署名されていません。Windows SmartScreen が警告を出すことがあります（「詳細情報」→「実行」で続行できます）
+- リポジトリに秘密鍵や PFX は含まれません（コード署名は行いません）。配布物は `SHA256SUMS` と `gh attestation verify` で確認できます
 - 一部のセキュリティソフト（特にSymantec Endpoint Protection等）が初回のみ警告することがあります
 - ご自身の責任でご使用ください
 

@@ -8,10 +8,6 @@ inputs:
   out:
     description: Path of the MSI to write
     required: true
-  cert:
-    description: Public certificate (.cer) to ship in the install folder (signed releases only)
-    required: false
-    default: ""
 
 runs:
   using: composite
@@ -30,8 +26,5 @@ runs:
       env:
         EXE: ${{ inputs.exe }}
         OUT: ${{ inputs.out }}
-        CERT: ${{ inputs.cert }}
       run: |
-        $params = @{ Exe = $env:EXE; Out = $env:OUT }
-        if ($env:CERT) { $params.Cert = $env:CERT }
-        & "${{ github.workspace }}/.github/scripts/build-msi.ps1" @params
+        & "${{ github.workspace }}/.github/scripts/build-msi.ps1" -Exe $env:EXE -Out $env:OUT

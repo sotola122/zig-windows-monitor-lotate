@@ -51,9 +51,13 @@ const ENUM_CURRENT_SETTINGS: DWORD = 0xFFFFFFFF;
 
 // ── DisplayConfig API constants (Windows 7+) ─────────────────
 const QDC_ONLY_ACTIVE_PATHS: UINT32 = 2;
+const QDC_ALL_PATHS: UINT32 = 1;
+const QDC_DATABASE_CURRENT: UINT32 = 4;
 const SDC_APPLY: UINT32 = 0x00000080;
 const SDC_USE_SUPPLIED_DISPLAY_CONFIG: UINT32 = 0x00000020;
 const SDC_ALLOW_CHANGES: UINT32 = 0x00000400;
+/// With `SDC_APPLY` and no path or mode arrays: switch to the Extend topology (what Win+P "Extend" does).
+const SDC_TOPOLOGY_EXTEND: UINT32 = 0x00000004;
 
 // ── Window messages ────────────────────────────────────────────
 const WM_CREATE = 0x0001;
@@ -63,6 +67,7 @@ const WM_QUIT = 0x0012;
 const WM_COMMAND = 0x0111;
 const WM_HOTKEY = 0x0312;
 const WM_TIMER = 0x0113;
+const WM_DISPLAYCHANGE = 0x007E;
 const WM_USER = 0x0400;
 const WM_TRAYICON = WM_USER + 1;
 const WM_LBUTTONDBLCLK = 0x0203;
@@ -80,6 +85,7 @@ const MB_ICONERROR: UINT = 0x00000010;
 const MB_ICONWARNING: UINT = 0x00000030;
 const MB_ICONINFORMATION: UINT = 0x00000040;
 const ERROR_ALREADY_EXISTS: DWORD = 183;
+const ERROR_INSUFFICIENT_BUFFER: LONG = 122;
 const PM_REMOVE: UINT = 0x0001;
 const VK_F9 = 0x78;
 const VK_F10 = 0x79;
@@ -104,8 +110,10 @@ const NIIF_INFO: DWORD = 0x00000001;
 
 // ── Menu constants ────────────────────────────────────────────
 const IDM_EXIT: u16 = 100;
+const IDM_EXTEND_NEW: u16 = 101;
 const MF_STRING: UINT = 0x00000000;
 const MF_GRAYED: UINT = 0x00000001;
+const MF_CHECKED: UINT = 0x00000008;
 const MF_SEPARATOR: UINT = 0x00000800;
 const TPM_RIGHTBUTTON: UINT = 0x0002;
 
@@ -124,6 +132,15 @@ const OPEN_EXISTING = 3;
 const FILE_ATTRIBUTE_NORMAL = 0x00000080;
 const INVALID_HANDLE_VALUE = @as(HANDLE, @ptrFromInt(~@as(usize, 0)));
 const HANDLE = *anyopaque;
+
+// ── Registry (advapi32) ────────────────────────────────────────
+const HKEY = *anyopaque;
+/// `(HKEY)(ULONG_PTR)(LONG)0x80000001`: the 32-bit value sign-extended to 64 bits.
+const HKEY_CURRENT_USER: HKEY = @ptrFromInt(0xFFFFFFFF80000001);
+const KEY_QUERY_VALUE: DWORD = 0x0001;
+const KEY_SET_VALUE: DWORD = 0x0002;
+const REG_OPTION_NON_VOLATILE: DWORD = 0;
+const REG_DWORD: DWORD = 4;
 
 // ── Wide string comptime builder ───────────────────────────────
 fn W(comptime s: []const u8) type {
@@ -443,7 +460,7 @@ extern "user32" fn QueryDisplayConfig(
     pathArray: ?[*]DISPLAYCONFIG_PATH_INFO,
     numModeInfoArrayElements: *UINT32,
     modeInfoArray: ?[*]DISPLAYCONFIG_MODE_INFO,
-    currentTopologyId: ?*anyopaque,
+    currentTopologyId: ?*UINT32,
 ) callconv(winapi_cc) LONG;
 
 extern "user32" fn SetDisplayConfig(
@@ -480,6 +497,22 @@ extern "kernel32" fn GetCommandLineW() callconv(winapi_cc) LPCWSTR;
 
 // ── Tray icon API ──────────────────────────────────────────────
 extern "shell32" fn Shell_NotifyIconW(dwMessage: DWORD, lpData: *NOTIFYICONDATAW) callconv(winapi_cc) BOOL;
+
+// ── Registry API ───────────────────────────────────────────────
+extern "advapi32" fn RegCreateKeyExW(
+    hKey: HKEY,
+    lpSubKey: LPCWSTR,
+    Reserved: DWORD,
+    lpClass: ?LPCWSTR,
+    dwOptions: DWORD,
+    samDesired: DWORD,
+    lpSecurityAttributes: ?*SECURITY_ATTRIBUTES,
+    phkResult: *HKEY,
+    lpdwDisposition: ?*DWORD,
+) callconv(winapi_cc) LONG;
+extern "advapi32" fn RegSetValueExW(hKey: HKEY, lpValueName: LPCWSTR, Reserved: DWORD, dwType: DWORD, lpData: [*]const u8, cbData: DWORD) callconv(winapi_cc) LONG;
+extern "advapi32" fn RegQueryValueExW(hKey: HKEY, lpValueName: LPCWSTR, lpReserved: ?*DWORD, lpType: ?*DWORD, lpData: [*]u8, lpcbData: *DWORD) callconv(winapi_cc) LONG;
+extern "advapi32" fn RegCloseKey(hKey: HKEY) callconv(winapi_cc) LONG;
 // Debug build: full file logging to screenrotator.log
 // ReleaseSmall build: all logging stripped at compile time
 const enable_logging = switch (@import("builtin").mode) {
@@ -598,10 +631,20 @@ var g_tray_added = false;
 var g_balloon_pending = false;
 /// `NIM_ADD` retries made since the last `startTrayIcon`.
 var g_tray_attempts: u32 = 0;
+/// "Extend new displays" is on: the tray menu item, saved in the registry.
+var g_extend_enabled = false;
+/// Display targets connected at the last observation; null until one succeeds.
+var g_target_count: ?u32 = null;
 
 const tray_retry_timer_id: usize = 1;
+const extend_timer_id: usize = 2;
 const balloon_title = "ScreenRotate is running";
 const balloon_text = "Ctrl+Alt+Right / Ctrl+Alt+Left rotate the screen. Right-click the tray icon to exit.";
+const extend_balloon_title = "Switched to Extend";
+const extend_balloon_text = "A new display was connected in Duplicate mode; ScreenRotate extended the desktop.";
+/// `HKCU` key of the setting; the MSI writes its `Installed` value there too.
+const settings_key = W("Software\\sotola122\\ScreenRotate").ptr;
+const extend_value_name = W("ExtendNewDisplays").ptr;
 
 // ── Tray icon helpers ───────────────────────────────────────────
 
@@ -668,20 +711,148 @@ fn showBalloon() void {
         return;
     }
     g_balloon_pending = false;
+    sendBalloon(balloon_title, balloon_text);
+}
+
+/// Shows a balloon on the tray icon, which has to exist.
+fn sendBalloon(comptime title_text: []const u8, comptime body_text: []const u8) void {
     var nid = g_nid;
     nid.uFlags = NIF_INFO;
     nid.dwInfoFlags = NIIF_INFO;
-    const title = comptime W(balloon_title);
-    const text = comptime W(balloon_text);
+    const title = comptime W(title_text);
+    const text = comptime W(body_text);
     @memcpy(nid.szInfoTitle[0..title.data.len], &title.data);
     @memcpy(nid.szInfo[0..text.data.len], &text.data);
     const ok = Shell_NotifyIconW(NIM_MODIFY, &nid) != 0;
-    debug("showBalloon: Shell_NotifyIconW(NIM_MODIFY, NIF_INFO) -> {s}, GetLastError={d}", .{ if (ok) "ok" else "FAILED", GetLastError() });
+    debug("sendBalloon: Shell_NotifyIconW(NIM_MODIFY, NIF_INFO) -> {s}, GetLastError={d}", .{ if (ok) "ok" else "FAILED", GetLastError() });
 }
 
 fn removeTrayIcon() void {
     _ = Shell_NotifyIconW(NIM_DELETE, &g_nid);
     debug("removeTrayIcon: Shell_NotifyIconW(NIM_DELETE)", .{});
+}
+
+// ── Extend new displays ─────────────────────────────────────────
+
+/// Opens `HKCU\Software\sotola122\ScreenRotate`, creating it when it is missing.
+fn openSettingsKey() ?HKEY {
+    var key: HKEY = undefined;
+    const status = RegCreateKeyExW(HKEY_CURRENT_USER, settings_key, 0, null, REG_OPTION_NON_VOLATILE, KEY_QUERY_VALUE | KEY_SET_VALUE, null, &key, null);
+    if (status != 0) {
+        debug("RegCreateKeyExW FAILED: {d}", .{status});
+        return null;
+    }
+    return key;
+}
+
+/// The saved setting; off when the value is missing or is not a nonzero `REG_DWORD`.
+fn loadExtendSetting() bool {
+    const key = openSettingsKey() orelse return false;
+    defer _ = RegCloseKey(key);
+    var value: DWORD = 0;
+    var kind: DWORD = 0;
+    var size: DWORD = @sizeOf(DWORD);
+    const status = RegQueryValueExW(key, extend_value_name, null, &kind, @ptrCast(&value), &size);
+    return status == 0 and kind == REG_DWORD and size == @sizeOf(DWORD) and value != 0;
+}
+
+fn saveExtendSetting(enabled: bool) void {
+    const key = openSettingsKey() orelse return;
+    defer _ = RegCloseKey(key);
+    const value: DWORD = @intFromBool(enabled);
+    const status = RegSetValueExW(key, extend_value_name, 0, REG_DWORD, @ptrCast(&value), @sizeOf(DWORD));
+    debug("RegSetValueExW(ExtendNewDisplays={d}) -> {d} (0=success)", .{ value, status });
+}
+
+/// The path array of one `QueryDisplayConfig` call: `buf` is the allocation
+/// to free, `len` the number of entries the call filled.
+const DisplayPaths = struct {
+    buf: []DISPLAYCONFIG_PATH_INFO,
+    len: usize,
+};
+
+/// Reads the paths for `flags`; `topology` receives the topology ID and has to
+/// be non-null exactly for `QDC_DATABASE_CURRENT`. The configuration can grow
+/// between the size query and the read (`ERROR_INSUFFICIENT_BUFFER`), so that
+/// case is tried again.
+fn queryPaths(flags: UINT32, topology: ?*UINT32) ?DisplayPaths {
+    const allocator = std.heap.page_allocator;
+    var attempt: u32 = 0;
+    while (attempt < 3) : (attempt += 1) {
+        var num_paths: UINT32 = 0;
+        var num_modes: UINT32 = 0;
+        const sizes = GetDisplayConfigBufferSizes(flags, &num_paths, &num_modes);
+        if (sizes != 0) {
+            debug("GetDisplayConfigBufferSizes(0x{x}) FAILED: {d}", .{ flags, sizes });
+            return null;
+        }
+        const paths = allocator.alloc(DISPLAYCONFIG_PATH_INFO, num_paths) catch return null;
+        const modes = allocator.alloc(DISPLAYCONFIG_MODE_INFO, num_modes) catch {
+            allocator.free(paths);
+            return null;
+        };
+        defer allocator.free(modes);
+        const status = QueryDisplayConfig(flags, &num_paths, paths.ptr, &num_modes, modes.ptr, topology);
+        if (status == 0) return .{ .buf = paths, .len = num_paths };
+        allocator.free(paths);
+        if (status != ERROR_INSUFFICIENT_BUFFER) {
+            debug("QueryDisplayConfig(0x{x}) FAILED: {d}", .{ flags, status });
+            return null;
+        }
+    }
+    return null;
+}
+
+fn sameTarget(a: *const DISPLAYCONFIG_PATH_TARGET_INFO, b: *const DISPLAYCONFIG_PATH_TARGET_INFO) bool {
+    return a.id == b.id and a.adapterId.LowPart == b.adapterId.LowPart and a.adapterId.HighPart == b.adapterId.HighPart;
+}
+
+/// Number of distinct connected display targets. `QDC_ALL_PATHS` lists a
+/// monitor once per source that can drive it, so the paths with
+/// `targetAvailable` are counted by (adapter, target id).
+fn countConnectedTargets(paths: []const DISPLAYCONFIG_PATH_INFO) u32 {
+    var count: u32 = 0;
+    for (paths, 0..) |*path, i| {
+        if (path.targetInfo.targetAvailable == 0) continue;
+        const seen = for (paths[0..i]) |*earlier| {
+            if (earlier.targetInfo.targetAvailable != 0 and sameTarget(&earlier.targetInfo, &path.targetInfo)) break true;
+        } else false;
+        if (!seen) count += 1;
+    }
+    return count;
+}
+
+fn connectedTargetCount() ?u32 {
+    const all = queryPaths(QDC_ALL_PATHS, null) orelse return null;
+    defer std.heap.page_allocator.free(all.buf);
+    return countConnectedTargets(all.buf[0..all.len]);
+}
+
+fn currentTopology() ?logic.Topology {
+    var id: UINT32 = 0;
+    const current = queryPaths(QDC_DATABASE_CURRENT, &id) orelse return null;
+    std.heap.page_allocator.free(current.buf);
+    return @enumFromInt(id);
+}
+
+/// The display configuration settled after a `WM_DISPLAYCHANGE`. Whether to
+/// act is `logic.shouldExtend`'s decision; this reads the state and applies it.
+fn extendNewDisplay() void {
+    const count = connectedTargetCount() orelse {
+        debug("extend check: cannot count the display targets", .{});
+        return;
+    };
+    const previous = g_target_count orelse count;
+    g_target_count = count;
+    const topology = currentTopology() orelse {
+        debug("extend check: cannot read the topology", .{});
+        return;
+    };
+    debug("extend check: targets {d} -> {d}, topology {d}, setting {s}", .{ previous, count, @intFromEnum(topology), if (g_extend_enabled) "on" else "off" });
+    if (!logic.shouldExtend(g_extend_enabled, previous, count, topology)) return;
+    const status = SetDisplayConfig(0, null, 0, null, SDC_APPLY | SDC_TOPOLOGY_EXTEND);
+    debug("extend check: SetDisplayConfig(SDC_TOPOLOGY_EXTEND) -> {d} (0=success)", .{status});
+    if (status == 0 and g_tray_added) sendBalloon(extend_balloon_title, extend_balloon_text);
 }
 
 /// Rotates the monitor that holds the foreground window using the SetDisplayConfig API (Windows 7+).
@@ -908,6 +1079,15 @@ fn wndProc(hWnd: HWND, msg: UINT, wParam: WPARAM, lParam: LPARAM) callconv(winap
     }
     if (msg == WM_TIMER) {
         if (wParam == tray_retry_timer_id) retryTrayIcon(hWnd);
+        if (wParam == extend_timer_id) {
+            _ = KillTimer(hWnd, extend_timer_id);
+            extendNewDisplay();
+        }
+        return 0;
+    }
+    if (msg == WM_DISPLAYCHANGE) {
+        // Also sent for resolution changes and our own rotation; wait until the topology has settled.
+        _ = SetTimer(hWnd, extend_timer_id, logic.extend_debounce_ms, null);
         return 0;
     }
     if (g_msg_taskbar_created != 0 and msg == g_msg_taskbar_created) {
@@ -928,6 +1108,7 @@ fn wndProc(hWnd: HWND, msg: UINT, wParam: WPARAM, lParam: LPARAM) callconv(winap
     if (msg == WM_DESTROY) {
         debug("WM_DESTROY", .{});
         _ = KillTimer(hWnd, tray_retry_timer_id);
+        _ = KillTimer(hWnd, extend_timer_id);
         removeTrayIcon();
         PostQuitMessage(0);
         return 0;
@@ -941,6 +1122,7 @@ fn wndProc(hWnd: HWND, msg: UINT, wParam: WPARAM, lParam: LPARAM) callconv(winap
             if (@intFromPtr(hMenu) != 0) {
                 _ = AppendMenuW(hMenu, MF_STRING | MF_GRAYED, 0, W(app_title).ptr);
                 _ = AppendMenuW(hMenu, MF_STRING | MF_GRAYED, 0, W("Hotkeys: Ctrl+Alt+Right / Ctrl+Alt+Left").ptr);
+                _ = AppendMenuW(hMenu, MF_STRING | (if (g_extend_enabled) MF_CHECKED else 0), IDM_EXTEND_NEW, W("Extend new displays").ptr);
                 _ = AppendMenuW(hMenu, MF_SEPARATOR, 0, W("").ptr);
                 _ = AppendMenuW(hMenu, MF_STRING, IDM_EXIT, W("Exit").ptr);
                 _ = TrackPopupMenu(hMenu, TPM_RIGHTBUTTON, pt.x, pt.y, 0, hWnd, null);
@@ -955,6 +1137,12 @@ fn wndProc(hWnd: HWND, msg: UINT, wParam: WPARAM, lParam: LPARAM) callconv(winap
         if (cmd == IDM_EXIT) {
             debug("WM_COMMAND: IDM_EXIT", .{});
             _ = DestroyWindow(hWnd);
+            return 0;
+        }
+        if (cmd == IDM_EXTEND_NEW) {
+            g_extend_enabled = !g_extend_enabled;
+            debug("WM_COMMAND: Extend new displays -> {s}", .{if (g_extend_enabled) "on" else "off"});
+            saveExtendSetting(g_extend_enabled);
             return 0;
         }
         return 0;
@@ -996,6 +1184,11 @@ pub fn main() void {
     g_balloon_pending = !logic.hasArg(std.mem.span(GetCommandLineW()), logic.autostart_flag);
     debug("balloon pending={}", .{g_balloon_pending});
     g_msg_taskbar_created = RegisterWindowMessageW(W("TaskbarCreated").ptr);
+
+    g_extend_enabled = loadExtendSetting();
+    debug("Extend new displays: {s}", .{if (g_extend_enabled) "on" else "off"});
+    g_target_count = connectedTargetCount();
+    debug("Connected display targets at start: {?d}", .{g_target_count});
 
     // Init
     const hInst = GetModuleHandleW(null) orelse {
@@ -1203,6 +1396,26 @@ test "NOTIFYICONDATAW matches shellapi.h" {
     try expectEqual(948, @offsetOf(NOTIFYICONDATAW, "dwInfoFlags"));
     try expectEqual(952, @offsetOf(NOTIFYICONDATAW, "guidItem"));
     try expectEqual(968, @offsetOf(NOTIFYICONDATAW, "hBalloonIcon"));
+}
+
+fn testTargetPath(adapter_low: u32, adapter_high: i32, id: u32, available: bool) DISPLAYCONFIG_PATH_INFO {
+    var path = std.mem.zeroes(DISPLAYCONFIG_PATH_INFO);
+    path.targetInfo.adapterId = .{ .LowPart = adapter_low, .HighPart = adapter_high };
+    path.targetInfo.id = id;
+    path.targetInfo.targetAvailable = @intFromBool(available);
+    return path;
+}
+
+test "countConnectedTargets counts each connected target once" {
+    try expectEqual(0, countConnectedTargets(&.{}));
+    // One monitor listed for two sources counts once.
+    try expectEqual(1, countConnectedTargets(&.{ testTargetPath(1, 0, 10, true), testTargetPath(1, 0, 10, true) }));
+    // A target that is not available is not connected.
+    try expectEqual(1, countConnectedTargets(&.{ testTargetPath(1, 0, 10, true), testTargetPath(1, 0, 11, false), testTargetPath(1, 0, 10, true) }));
+    // The same target id on another adapter (low or high part) is another monitor.
+    try expectEqual(3, countConnectedTargets(&.{ testTargetPath(1, 0, 10, true), testTargetPath(2, 0, 10, true), testTargetPath(1, -1, 10, true) }));
+    // An unavailable listing of a target does not hide its available one.
+    try expectEqual(1, countConnectedTargets(&.{ testTargetPath(1, 0, 10, false), testTargetPath(1, 0, 10, true) }));
 }
 
 test "pathDesktopRect reads positions and sizes from the mode array" {

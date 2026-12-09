@@ -194,6 +194,33 @@ pub fn trayRetryAgain(attempts_done: u32) bool {
     return attempts_done < tray_retry_max_attempts;
 }
 
+// ── Extend new displays ────────────────────────────────────────
+// Not modelled in Lean: no orientation or monitor decision depends on it.
+
+/// `DISPLAYCONFIG_TOPOLOGY_ID` that `QueryDisplayConfig(QDC_DATABASE_CURRENT)`
+/// reports: the mode Windows (or Win+P) picked. Non-exhaustive, so any value
+/// this list does not name converts safely and is never acted on.
+pub const Topology = enum(u32) {
+    internal = 1,
+    clone = 2,
+    extend = 4,
+    external = 8,
+    _,
+};
+
+/// Wait after the last `WM_DISPLAYCHANGE` before the topology is read, so
+/// that Windows has settled on the new configuration.
+pub const extend_debounce_ms: u32 = 1500;
+
+/// Whether to switch the desktop to Extend after a display change settled:
+/// only when the setting is on, more display targets are connected than at
+/// the previous observation, and Windows left them in Duplicate. A change
+/// without a new display (Win+P, a resolution change, our own rotation) never
+/// qualifies, so a user who picks Duplicate by hand keeps it.
+pub fn shouldExtend(enabled: bool, previous_count: u32, current_count: u32, topology: Topology) bool {
+    return enabled and current_count > previous_count and topology == .clone;
+}
+
 // ── Geometry ───────────────────────────────────────────────────
 
 /// Virtual-desktop point. `i64` so that no sum of two 32-bit Win32 values can
@@ -449,6 +476,58 @@ test "tray retry: every 2 s for 2 minutes" {
     try testing.expect(trayRetryAgain(tray_retry_max_attempts - 1));
     try testing.expect(!trayRetryAgain(tray_retry_max_attempts));
     try testing.expect(!trayRetryAgain(std.math.maxInt(u32)));
+}
+
+test "Topology ids are the DISPLAYCONFIG_TOPOLOGY_ID values" {
+    try testing.expectEqual(@as(u32, 1), @intFromEnum(Topology.internal));
+    try testing.expectEqual(@as(u32, 2), @intFromEnum(Topology.clone));
+    try testing.expectEqual(@as(u32, 4), @intFromEnum(Topology.extend));
+    try testing.expectEqual(@as(u32, 8), @intFromEnum(Topology.external));
+}
+
+/// Every topology, including values `DISPLAYCONFIG_TOPOLOGY_ID` does not define.
+const all_topologies = [_]Topology{
+    .internal,
+    .clone,
+    .extend,
+    .external,
+    @enumFromInt(0),
+    @enumFromInt(3),
+    @enumFromInt(0xFFFFFFFF),
+};
+
+test "shouldExtend: a new display in Duplicate with the setting on extends" {
+    try testing.expect(shouldExtend(true, 1, 2, .clone));
+    try testing.expect(shouldExtend(true, 0, 1, .clone));
+    try testing.expect(shouldExtend(true, 2, 4, .clone));
+    try testing.expect(shouldExtend(true, 0, std.math.maxInt(u32), .clone));
+}
+
+test "shouldExtend: only Duplicate is switched" {
+    for (all_topologies) |t| {
+        try testing.expectEqual(t == .clone, shouldExtend(true, 1, 2, t));
+    }
+}
+
+test "shouldExtend: never with the setting off" {
+    for (all_topologies) |t| {
+        try testing.expect(!shouldExtend(false, 1, 2, t));
+        try testing.expect(!shouldExtend(false, 0, 5, t));
+    }
+}
+
+test "shouldExtend: no new display means no action (Win+P Duplicate is kept)" {
+    var previous: u32 = 0;
+    while (previous <= 4) : (previous += 1) {
+        var current: u32 = 0;
+        while (current <= previous) : (current += 1) {
+            for (all_topologies) |t| {
+                try testing.expect(!shouldExtend(true, previous, current, t));
+                try testing.expect(!shouldExtend(false, previous, current, t));
+            }
+        }
+    }
+    try testing.expect(!shouldExtend(true, std.math.maxInt(u32), std.math.maxInt(u32), .clone));
 }
 
 test "windowCenter" {
